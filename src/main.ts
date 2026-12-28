@@ -509,10 +509,171 @@ function formatSyncTime(ts: number): string {
   return `${dd}/${mm} ${hh}:${mi}`;
 }
 
-function renderMain(): void {
-  const filtered = getFilteredCards();
-  const hasDemo = state.cards.some((c) => c.isDemo);
+let mainMounted = false;
+
+function buildCardListHtml(filtered: QrCard[]): string {
+  if (filtered.length === 0) {
+    return `<div class="empty-state">
+      <div class="empty-icon">${icons.logo(28)}</div>
+      <div class="empty-title">${state.cards.length === 0 ? 'Ví chưa có mã QR nào' : 'Không tìm thấy mã phù hợp'}</div>
+      <div class="empty-desc">
+        ${
+          state.cards.length === 0
+            ? 'Thêm VietQR nhận tiền, Wi-Fi nhà, danh thiếp hoặc link Zalo để mở quét siêu nhanh khi không có mạng.'
+            : 'Thử đổi bộ lọc hoặc từ khóa tìm kiếm.'
+        }
+      </div>
+      <button class="btn btn-primary btn-sm" data-action="open-add" type="button">${icons.plus(16)}<span>Thêm mã QR</span></button>
+    </div>`;
+  }
+
+  return filtered
+    .map((card) => {
+      const accent = getCardAccentColor(card);
+      const subtitle = getCardSubtitle(card);
+      const amountPill =
+        card.type === 'vietqr' && card.data.amount && sanitizeAmount(card.data.amount)
+          ? `<span class="card-amount-pill">${escapeHtml(formatVnd(card.data.amount))}</span>`
+          : '';
+      return `
+        <article
+          class="wallet-card"
+          style="--card-accent:${escapeHtml(accent)}"
+          data-action="open-scan"
+          data-id="${escapeHtml(card.id)}"
+          role="button"
+          tabindex="0"
+          aria-label="Mở mã QR ${escapeHtml(card.title)}"
+        >
+          <div class="card-icon-badge">${cardTypeIcon(card.type, 22)}</div>
+          <div class="card-body">
+            <div class="card-top-row">
+              <span class="card-title">${escapeHtml(card.title)}</span>
+              ${card.isDemo ? '<span class="card-tag demo">Mẫu</span>' : ''}
+            </div>
+            <div class="card-subtitle">${escapeHtml(subtitle)}</div>
+            <div class="card-meta-row">
+              <span class="card-type-label">${escapeHtml(getCardTypeLabel(card.type))}</span>
+              ${amountPill}
+            </div>
+          </div>
+          <div class="card-quick-actions">
+            <button
+              class="mini-action-btn ${card.pinned ? 'pinned' : ''}"
+              data-action="toggle-pin"
+              data-id="${escapeHtml(card.id)}"
+              type="button"
+              aria-label="${card.pinned ? 'Bỏ ghim' : 'Ghim lên đầu'}"
+              title="${card.pinned ? 'Bỏ ghim' : 'Ghim lên đầu'}"
+            >
+              ${icons.pin(16, card.pinned)}
+            </button>
+            <button
+              class="mini-action-btn"
+              data-action="quick-copy"
+              data-id="${escapeHtml(card.id)}"
+              type="button"
+              aria-label="Sao chép thông tin"
+              title="Sao chép nhanh"
+            >
+              ${icons.copy(16)}
+            </button>
+          </div>
+        </article>
+      `;
+    })
+    .join('');
+}
+
+function updateMainContent(): void {
+  if (!mainMounted) {
+    renderMain();
+    return;
+  }
+
+  // Update header status, install chip, and theme icon in place
+  updateHeaderStatusPill();
+  const installSlot = document.getElementById('header-install-slot');
+  if (installSlot) {
+    installSlot.innerHTML = state.installPrompt
+      ? `<button class="install-chip" data-action="install" type="button" title="Cài đặt ứng dụng">${icons.install(15)}<span>Cài app</span></button>`
+      : '';
+  }
+  const themeBtn = document.getElementById('header-theme-btn');
+  if (themeBtn) {
+    themeBtn.innerHTML = state.theme === 'dark' ? icons.sun(18) : icons.moon(18);
+  }
+
+  // Update filter pills active state & counts in place (preserves horizontal scroll)
+  document.querySelectorAll<HTMLElement>('.filter-pill[data-filter]').forEach((pill) => {
+    const f = pill.dataset.filter as FilterType;
+    const isActive = state.filter === f;
+    pill.classList.toggle('active', isActive);
+    pill.setAttribute('aria-selected', String(isActive));
+    const countEl = pill.querySelector('.count');
+    if (countEl) countEl.textContent = String(countByType(f));
+  });
+
+  // Update search slot without losing focus if already visible
+  const searchSlot = document.getElementById('search-slot');
   const showSearch = state.cards.length >= 5 || state.search.length > 0;
+  if (searchSlot) {
+    const existingInput = document.getElementById('search-input') as HTMLInputElement | null;
+    if (showSearch && !existingInput) {
+      searchSlot.innerHTML = `
+        <div class="search-wrap">
+          ${icons.search(16)}
+          <input
+            id="search-input"
+            class="search-input"
+            type="search"
+            placeholder="Tìm theo tên, ngân hàng, Wi-Fi..."
+            value="${escapeHtml(state.search)}"
+            autocomplete="off"
+          />
+          <button id="search-clear-btn" class="search-clear ${state.search ? '' : 'hidden'}" data-action="clear-search" type="button" aria-label="Xóa tìm kiếm">${icons.close(14)}</button>
+        </div>
+      `;
+      const input = document.getElementById('search-input') as HTMLInputElement | null;
+      input?.addEventListener('input', () => {
+        state.search = input.value;
+        updateMainContent();
+      });
+    } else if (!showSearch && existingInput) {
+      searchSlot.innerHTML = '';
+    } else if (existingInput) {
+      if (document.activeElement !== existingInput && existingInput.value !== state.search) {
+        existingInput.value = state.search;
+      }
+      const clearBtn = document.getElementById('search-clear-btn');
+      clearBtn?.classList.toggle('hidden', !state.search);
+    }
+  }
+
+  // Update demo banner slot
+  const demoSlot = document.getElementById('demo-banner-slot');
+  if (demoSlot) {
+    const hasDemo = state.cards.some((c) => c.isDemo);
+    demoSlot.innerHTML = hasDemo
+      ? `<div class="demo-banner">
+          <span>Đang có thẻ mẫu — chạm để quét thử hoặc sửa thành thông tin của bạn.</span>
+          <button class="demo-clear-btn" data-action="remove-demos" type="button">Xóa mẫu</button>
+        </div>`
+      : '';
+  }
+
+  // Update cards list in place (never touches #overlays-root)
+  const cardsList = document.getElementById('cards-list');
+  if (cardsList) {
+    cardsList.innerHTML = buildCardListHtml(getFilteredCards());
+  }
+}
+
+function renderMain(): void {
+  if (mainMounted && document.getElementById('cards-list')) {
+    updateMainContent();
+    return;
+  }
 
   const filters: Array<{ id: FilterType; label: string }> = [
     { id: 'all', label: 'Tất cả' },
@@ -538,12 +699,8 @@ function renderMain(): void {
           </div>
         </div>
         <div class="header-actions">
-          ${
-            state.installPrompt
-              ? `<button class="install-chip" data-action="install" type="button" title="Cài đặt ứng dụng">${icons.install(15)}<span>Cài app</span></button>`
-              : ''
-          }
-          <button class="icon-btn" data-action="toggle-theme" type="button" aria-label="Đổi giao diện sáng tối" title="Đổi giao diện">
+          <span id="header-install-slot"></span>
+          <button id="header-theme-btn" class="icon-btn" data-action="toggle-theme" type="button" aria-label="Đổi giao diện sáng tối" title="Đổi giao diện">
             ${state.theme === 'dark' ? icons.sun(18) : icons.moon(18)}
           </button>
           <button class="icon-btn" data-action="open-settings" type="button" aria-label="Cài đặt và sao lưu" title="Cài đặt & Sao lưu">
@@ -571,111 +728,12 @@ function renderMain(): void {
             )
             .join('')}
         </div>
-
-        ${
-          showSearch
-            ? `<div class="search-wrap">
-                ${icons.search(16)}
-                <input
-                  id="search-input"
-                  class="search-input"
-                  type="search"
-                  placeholder="Tìm theo tên, ngân hàng, Wi-Fi..."
-                  value="${escapeHtml(state.search)}"
-                  autocomplete="off"
-                />
-                ${
-                  state.search
-                    ? `<button class="search-clear" data-action="clear-search" type="button" aria-label="Xóa tìm kiếm">${icons.close(14)}</button>`
-                    : ''
-                }
-              </div>`
-            : ''
-        }
+        <div id="search-slot"></div>
       </div>
 
-      ${
-        hasDemo
-          ? `<div class="demo-banner">
-              <span>Đang có thẻ mẫu — chạm để quét thử hoặc sửa thành thông tin của bạn.</span>
-              <button class="demo-clear-btn" data-action="remove-demos" type="button">Xóa mẫu</button>
-            </div>`
-          : ''
-      }
+      <div id="demo-banner-slot"></div>
 
-      <main class="cards-list">
-        ${
-          filtered.length === 0
-            ? `<div class="empty-state">
-                <div class="empty-icon">${icons.logo(28)}</div>
-                <div class="empty-title">${state.cards.length === 0 ? 'Ví chưa có mã QR nào' : 'Không tìm thấy mã phù hợp'}</div>
-                <div class="empty-desc">
-                  ${
-                    state.cards.length === 0
-                      ? 'Thêm VietQR nhận tiền, Wi-Fi nhà, danh thiếp hoặc link Zalo để mở quét siêu nhanh khi không có mạng.'
-                      : 'Thử đổi bộ lọc hoặc từ khóa tìm kiếm.'
-                  }
-                </div>
-                <button class="btn btn-primary btn-sm" data-action="open-add" type="button">${icons.plus(16)}<span>Thêm mã QR</span></button>
-              </div>`
-            : filtered
-                .map((card) => {
-                  const accent = getCardAccentColor(card);
-                  const subtitle = getCardSubtitle(card);
-                  const amountPill =
-                    card.type === 'vietqr' && card.data.amount && sanitizeAmount(card.data.amount)
-                      ? `<span class="card-amount-pill">${escapeHtml(formatVnd(card.data.amount))}</span>`
-                      : '';
-                  return `
-                    <article
-                      class="wallet-card"
-                      style="--card-accent:${escapeHtml(accent)}"
-                      data-action="open-scan"
-                      data-id="${escapeHtml(card.id)}"
-                      role="button"
-                      tabindex="0"
-                      aria-label="Mở mã QR ${escapeHtml(card.title)}"
-                    >
-                      <div class="card-icon-badge">${cardTypeIcon(card.type, 22)}</div>
-                      <div class="card-body">
-                        <div class="card-top-row">
-                          <span class="card-title">${escapeHtml(card.title)}</span>
-                          ${card.isDemo ? '<span class="card-tag demo">Mẫu</span>' : ''}
-                        </div>
-                        <div class="card-subtitle">${escapeHtml(subtitle)}</div>
-                        <div class="card-meta-row">
-                          <span class="card-type-label">${escapeHtml(getCardTypeLabel(card.type))}</span>
-                          ${amountPill}
-                        </div>
-                      </div>
-                      <div class="card-quick-actions">
-                        <button
-                          class="mini-action-btn ${card.pinned ? 'pinned' : ''}"
-                          data-action="toggle-pin"
-                          data-id="${escapeHtml(card.id)}"
-                          type="button"
-                          aria-label="${card.pinned ? 'Bỏ ghim' : 'Ghim lên đầu'}"
-                          title="${card.pinned ? 'Bỏ ghim' : 'Ghim lên đầu'}"
-                        >
-                          ${icons.pin(16, card.pinned)}
-                        </button>
-                        <button
-                          class="mini-action-btn"
-                          data-action="quick-copy"
-                          data-id="${escapeHtml(card.id)}"
-                          type="button"
-                          aria-label="Sao chép thông tin"
-                          title="Sao chép nhanh"
-                        >
-                          ${icons.copy(16)}
-                        </button>
-                      </div>
-                    </article>
-                  `;
-                })
-                .join('')
-        }
-      </main>
+      <main id="cards-list" class="cards-list"></main>
     </div>
 
     <div class="fab-wrap">
@@ -687,20 +745,8 @@ function renderMain(): void {
     <div id="overlays-root"></div>
   `;
 
-  const searchInput = document.getElementById('search-input') as HTMLInputElement | null;
-  if (searchInput) {
-    searchInput.addEventListener('input', () => {
-      state.search = searchInput.value;
-      const pos = searchInput.selectionStart ?? searchInput.value.length;
-      renderMain();
-      const restored = document.getElementById('search-input') as HTMLInputElement | null;
-      if (restored) {
-        restored.focus();
-        restored.setSelectionRange(pos, pos);
-      }
-    });
-  }
-
+  mainMounted = true;
+  updateMainContent();
   renderOverlays();
 }
 
@@ -922,16 +968,35 @@ function bindScanEvents(): void {
         state.brightMode = !state.brightMode;
         if (state.brightMode) void requestWakeLock();
         else void releaseWakeLock();
-        renderOverlays();
+        modal.classList.toggle('bright-mode', state.brightMode);
+        btn.classList.toggle('active', state.brightMode);
+        const labelSpan = btn.querySelector('span');
+        if (labelSpan) labelSpan.textContent = state.brightMode ? 'Đang sáng' : 'Tăng sáng';
       } else if (action === 'quick-amount' && card?.type === 'vietqr') {
         state.runtimeAmount = btn.dataset.amount || '';
-        renderOverlays();
+        const amtInput = document.getElementById('runtime-amount-input') as HTMLInputElement | null;
+        if (amtInput) amtInput.value = state.runtimeAmount;
+        modal.querySelectorAll<HTMLElement>('.amount-chip[data-amount]').forEach((chip) => {
+          chip.classList.toggle('active', chip.dataset.amount === state.runtimeAmount);
+        });
+        void updateScanQrStage();
       } else if (action === 'clear-amount' && card?.type === 'vietqr') {
         state.runtimeAmount = '';
-        renderOverlays();
-      } else if (action === 'toggle-wifi-pass') {
+        const amtInput = document.getElementById('runtime-amount-input') as HTMLInputElement | null;
+        if (amtInput) amtInput.value = '';
+        modal.querySelectorAll<HTMLElement>('.amount-chip[data-amount]').forEach((chip) => {
+          chip.classList.remove('active');
+        });
+        void updateScanQrStage();
+      } else if (action === 'toggle-wifi-pass' && card?.type === 'wifi') {
         state.showWifiPassword = !state.showWifiPassword;
-        renderOverlays();
+        const passEl = document.getElementById('wifi-pass-display');
+        if (passEl) {
+          passEl.textContent = state.showWifiPassword
+            ? card.data.password
+            : '•'.repeat(Math.max(8, Math.min(16, card.data.password.length)));
+        }
+        btn.innerHTML = state.showWifiPassword ? icons.eyeOff(17) : icons.eye(17);
       } else if (action === 'copy-wifi-pass' && card?.type === 'wifi') {
         void copyText(card.data.password, 'Đã chép mật khẩu Wi-Fi!');
       } else if (action === 'copy' && card) {
@@ -1065,6 +1130,83 @@ function buildEditorHtml(): string {
     { id: 'custom', label: 'Khác' },
   ];
 
+  const typeFieldsHtml = buildEditorTypeFieldsHtml();
+
+  return `
+    <div class="modal-backdrop" id="editor-backdrop">
+      <div class="sheet sheet-fixed" role="dialog" aria-modal="true" aria-label="${isEditing ? 'Sửa mã QR' : 'Thêm mã QR mới'}">
+        <div class="sheet-header">
+          <h2 class="sheet-title">${isEditing ? 'Sửa mã QR' : 'Thêm mã QR mới'}</h2>
+          <button class="icon-btn" data-ed-action="close" type="button" aria-label="Đóng">${icons.close(18)}</button>
+        </div>
+        ${
+          !isEditing
+            ? `<div class="sheet-tabs-bar">
+                <div class="type-grid">
+                  ${types
+                    .map(
+                      (t) => `
+                    <button
+                      class="type-option ${draft.type === t.id ? 'active' : ''}"
+                      data-ed-action="set-type"
+                      data-type="${t.id}"
+                      type="button"
+                    >
+                      ${cardTypeIcon(t.id, 18)}
+                      <span>${escapeHtml(t.label)}</span>
+                    </button>`
+                    )
+                    .join('')}
+                </div>
+              </div>`
+            : ''
+        }
+        <form id="editor-form" class="sheet-body" novalidate>
+          <div class="field">
+            <label class="field-label" for="ed-title">Tên thẻ (hiển thị trong ví)</label>
+            <input id="ed-title" class="input" type="text" placeholder="VD: VietQR Nhận Tiền, Wi-Fi Nhà..." value="${escapeHtml(draft.title)}" />
+          </div>
+
+          <div id="editor-fields-container" class="editor-fields-container">
+            ${typeFieldsHtml}
+          </div>
+
+          <label class="checkbox-row">
+            <input id="ed-pinned" type="checkbox" ${draft.pinned ? 'checked' : ''} />
+            <span>Ghim thẻ này lên đầu ví</span>
+          </label>
+
+          <div class="preview-box">
+            <div class="preview-qr" id="editor-preview-qr">
+              <span class="field-hint">QR</span>
+            </div>
+            <div class="preview-info">
+              <span class="preview-title">Xem trước mã QR trực tiếp</span>
+              <span class="preview-status" id="editor-preview-status">Nhập thông tin để tạo mã QR xem trước…</span>
+            </div>
+          </div>
+        </form>
+        <div class="sheet-footer">
+          <div class="footer-left-actions">
+            ${
+              existing
+                ? `<button class="btn btn-danger btn-sm" data-ed-action="delete" type="button" title="Xóa thẻ">${icons.trash(16)}</button>
+                   <button class="icon-btn" data-ed-action="move-up" type="button" title="Đưa lên trên" aria-label="Đưa lên trên">${icons.arrowUp(16)}</button>
+                   <button class="icon-btn" data-ed-action="move-down" type="button" title="Đưa xuống dưới" aria-label="Đưa xuống dưới">${icons.arrowDown(16)}</button>`
+                : ''
+            }
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button class="btn btn-secondary" data-ed-action="close" type="button">Hủy</button>
+            <button class="btn btn-primary" data-ed-action="save" type="button">Lưu mã QR</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function buildEditorTypeFieldsHtml(): string {
   const filteredBanks = VIETNAMESE_BANKS.filter((b) => {
     const q = draft.bankSearch.trim().toLowerCase();
     if (!q) return true;
@@ -1076,10 +1218,8 @@ function buildEditorHtml(): string {
     );
   });
 
-  let typeFieldsHtml = '';
-
   if (draft.type === 'vietqr') {
-    typeFieldsHtml = `
+    return `
       <div class="field">
         <label class="field-label" for="ed-bank-search">Tìm ngân hàng nhanh</label>
         <input id="ed-bank-search" class="input" type="search" placeholder="VCB, Techcombank, MB, 970436..." value="${escapeHtml(draft.bankSearch)}" />
@@ -1124,8 +1264,10 @@ function buildEditorHtml(): string {
         </div>
       </div>
     `;
-  } else if (draft.type === 'wifi') {
-    typeFieldsHtml = `
+  }
+
+  if (draft.type === 'wifi') {
+    return `
       <div class="field">
         <label class="field-label" for="ed-ssid">Tên mạng Wi-Fi (SSID) *</label>
         <input id="ed-ssid" class="input" type="text" placeholder="Home_WiFi_5G" value="${escapeHtml(draft.ssid)}" required />
@@ -1156,8 +1298,10 @@ function buildEditorHtml(): string {
         <span>Mạng Wi-Fi ẩn (Hidden SSID)</span>
       </label>
     `;
-  } else if (draft.type === 'vcard') {
-    typeFieldsHtml = `
+  }
+
+  if (draft.type === 'vcard') {
+    return `
       <div class="field">
         <label class="field-label" for="ed-fullname">Họ và tên *</label>
         <input id="ed-fullname" class="input" type="text" placeholder="Nguyễn Văn An" value="${escapeHtml(draft.fullName)}" required />
@@ -1191,7 +1335,9 @@ function buildEditorHtml(): string {
         <input id="ed-vcard-note" class="input" type="text" placeholder="Rất vui được kết nối!" value="${escapeHtml(draft.vcardNote)}" />
       </div>
     `;
-  } else if (draft.type === 'social') {
+  }
+
+  if (draft.type === 'social') {
     const plat = getSocialPlatformMeta(draft.platform);
     let formattedPreview = '';
     try {
@@ -1199,7 +1345,7 @@ function buildEditorHtml(): string {
     } catch {
       formattedPreview = '';
     }
-    typeFieldsHtml = `
+    return `
       <div class="field">
         <span class="field-label">Chọn nền tảng</span>
         <div class="platform-grid">
@@ -1225,94 +1371,45 @@ function buildEditorHtml(): string {
         <input id="ed-social-label" class="input" type="text" placeholder="VD: 0901 234 567" value="${escapeHtml(draft.displayLabel)}" />
       </div>
     `;
-  } else {
-    typeFieldsHtml = `
-      <div class="field">
-        <label class="field-label" for="ed-custom-content">Nội dung mã QR (text / link / payload bất kỳ) *</label>
-        <textarea id="ed-custom-content" class="textarea" placeholder="Dán liên kết, văn bản hoặc chuỗi mã QR..." required>${escapeHtml(draft.content)}</textarea>
-      </div>
-      <div class="field">
-        <label class="field-label" for="ed-custom-desc">Mô tả ngắn</label>
-        <input id="ed-custom-desc" class="input" type="text" placeholder="VD: Mã giảm giá, link menu quán..." value="${escapeHtml(draft.description)}" />
-      </div>
-      <div>
-        <input id="ed-scan-file" type="file" accept="image/*" class="hidden" />
-        <button class="btn btn-secondary btn-sm" data-ed-action="scan-image" type="button">
-          ${icons.scanImage(16)}<span>Đọc nội dung từ ảnh QR có sẵn</span>
-        </button>
-      </div>
-    `;
   }
 
   return `
-    <div class="modal-backdrop" id="editor-backdrop">
-      <div class="sheet" role="dialog" aria-modal="true" aria-label="${isEditing ? 'Sửa mã QR' : 'Thêm mã QR mới'}">
-        <div class="sheet-header">
-          <h2 class="sheet-title">${isEditing ? 'Sửa mã QR' : 'Thêm mã QR mới'}</h2>
-          <button class="icon-btn" data-ed-action="close" type="button" aria-label="Đóng">${icons.close(18)}</button>
-        </div>
-        <form id="editor-form" class="sheet-body" novalidate>
-          ${
-            !isEditing
-              ? `<div class="type-grid">
-                  ${types
-                    .map(
-                      (t) => `
-                    <button
-                      class="type-option ${draft.type === t.id ? 'active' : ''}"
-                      data-ed-action="set-type"
-                      data-type="${t.id}"
-                      type="button"
-                    >
-                      ${cardTypeIcon(t.id, 18)}
-                      <span>${escapeHtml(t.label)}</span>
-                    </button>`
-                    )
-                    .join('')}
-                </div>`
-              : ''
-          }
-
-          <div class="field">
-            <label class="field-label" for="ed-title">Tên thẻ (hiển thị trong ví)</label>
-            <input id="ed-title" class="input" type="text" placeholder="VD: VietQR Nhận Tiền, Wi-Fi Nhà..." value="${escapeHtml(draft.title)}" />
-          </div>
-
-          ${typeFieldsHtml}
-
-          <label class="checkbox-row">
-            <input id="ed-pinned" type="checkbox" ${draft.pinned ? 'checked' : ''} />
-            <span>Ghim thẻ này lên đầu ví</span>
-          </label>
-
-          <div class="preview-box">
-            <div class="preview-qr" id="editor-preview-qr">
-              <span class="field-hint">QR</span>
-            </div>
-            <div class="preview-info">
-              <span class="preview-title">Xem trước mã QR trực tiếp</span>
-              <span class="preview-status" id="editor-preview-status">Nhập thông tin để tạo mã QR xem trước…</span>
-            </div>
-          </div>
-        </form>
-        <div class="sheet-footer">
-          <div class="footer-left-actions">
-            ${
-              existing
-                ? `<button class="btn btn-danger btn-sm" data-ed-action="delete" type="button" title="Xóa thẻ">${icons.trash(16)}</button>
-                   <button class="icon-btn" data-ed-action="move-up" type="button" title="Đưa lên trên" aria-label="Đưa lên trên">${icons.arrowUp(16)}</button>
-                   <button class="icon-btn" data-ed-action="move-down" type="button" title="Đưa xuống dưới" aria-label="Đưa xuống dưới">${icons.arrowDown(16)}</button>`
-                : ''
-            }
-          </div>
-          <div style="display:flex;gap:8px;">
-            <button class="btn btn-secondary" data-ed-action="close" type="button">Hủy</button>
-            <button class="btn btn-primary" data-ed-action="save" type="button">Lưu mã QR</button>
-          </div>
-        </div>
-      </div>
+    <div class="field">
+      <label class="field-label" for="ed-custom-content">Nội dung mã QR (text / link / payload bất kỳ) *</label>
+      <textarea id="ed-custom-content" class="textarea" placeholder="Dán liên kết, văn bản hoặc chuỗi mã QR..." required>${escapeHtml(draft.content)}</textarea>
+    </div>
+    <div class="field">
+      <label class="field-label" for="ed-custom-desc">Mô tả ngắn</label>
+      <input id="ed-custom-desc" class="input" type="text" placeholder="VD: Mã giảm giá, link menu quán..." value="${escapeHtml(draft.description)}" />
+    </div>
+    <div>
+      <input id="ed-scan-file" type="file" accept="image/*" class="hidden" />
+      <button class="btn btn-secondary btn-sm" data-ed-action="scan-image" type="button">
+        ${icons.scanImage(16)}<span>Đọc nội dung từ ảnh QR có sẵn</span>
+      </button>
     </div>
   `;
+}
+
+function updateEditorDynamicBody(resetScroll = false): void {
+  const backdrop = document.getElementById('editor-backdrop');
+  const container = document.getElementById('editor-fields-container');
+  const form = document.getElementById('editor-form');
+  if (!backdrop || !container) {
+    renderOverlays();
+    return;
+  }
+
+  backdrop.querySelectorAll<HTMLElement>('.type-option[data-type]').forEach((opt) => {
+    opt.classList.toggle('active', opt.dataset.type === draft.type);
+  });
+
+  container.innerHTML = buildEditorTypeFieldsHtml();
+  bindEditorDynamicFieldEvents();
+  if (resetScroll && form) {
+    form.scrollTop = 0;
+  }
+  void updateEditorPreview();
 }
 
 function scheduleEditorPreview(): void {
@@ -1346,72 +1443,110 @@ function bindEditorEvents(): void {
   if (!backdrop) return;
 
   backdrop.addEventListener('click', (e) => {
-    if (e.target === backdrop) closeEditor();
-  });
-
-  backdrop.querySelectorAll<HTMLElement>('[data-ed-action]').forEach((el) => {
-    el.addEventListener('click', () => {
-      const action = el.dataset.edAction;
-      if (action === 'close') {
-        closeEditor();
-      } else if (action === 'set-type') {
-        const nextType = el.dataset.type as QrCardType;
-        if (nextType) {
-          draft = createEmptyDraft(nextType);
-          renderOverlays();
-        }
-      } else if (action === 'set-platform') {
-        const plat = el.dataset.platform as SocialPlatform;
-        if (plat) {
-          draft.platform = plat;
-          renderOverlays();
-        }
-      } else if (action === 'toggle-pass') {
-        draft.showPassword = !draft.showPassword;
-        renderOverlays();
-      } else if (action === 'scan-image') {
-        const fileInput = document.getElementById('ed-scan-file') as HTMLInputElement | null;
-        fileInput?.click();
-      } else if (action === 'save') {
-        handleSaveEditor();
-      } else if (action === 'delete' && state.editingCardId) {
-        const card = state.cards.find((c) => c.id === state.editingCardId);
-        if (card && window.confirm(`Xóa thẻ "${card.title}" khỏi ví?`)) {
-          const isDemo = Boolean(card.isDemo);
-          state.cards = deleteCard(state.cards, card.id);
-          if (!isDemo) syncClient.markDirty([], [card.id]);
-          closeEditor();
-          renderMain();
-          showToast('Đã xóa mã QR.');
-        }
-      } else if (action === 'move-up' && state.editingCardId) {
-        const prevOrder = new Map(state.cards.map((c) => [c.id, c.order]));
-        state.cards = moveCardOrder(state.cards, state.editingCardId, -1);
-        const changedIds = state.cards.filter((c) => !c.isDemo && prevOrder.get(c.id) !== c.order).map((c) => c.id);
-        if (changedIds.length > 0) {
-          const now = Date.now();
-          state.cards = state.cards.map((c) => (changedIds.includes(c.id) ? { ...c, updatedAt: now } : c));
-          saveCards(state.cards);
-          syncClient.markDirty(changedIds);
-        }
-        renderMain();
-        renderOverlays();
-      } else if (action === 'move-down' && state.editingCardId) {
-        const prevOrder = new Map(state.cards.map((c) => [c.id, c.order]));
-        state.cards = moveCardOrder(state.cards, state.editingCardId, 1);
-        const changedIds = state.cards.filter((c) => !c.isDemo && prevOrder.get(c.id) !== c.order).map((c) => c.id);
-        if (changedIds.length > 0) {
-          const now = Date.now();
-          state.cards = state.cards.map((c) => (changedIds.includes(c.id) ? { ...c, updatedAt: now } : c));
-          saveCards(state.cards);
-          syncClient.markDirty(changedIds);
-        }
-        renderMain();
-        renderOverlays();
+    if (e.target === backdrop) {
+      closeEditor();
+      return;
+    }
+    const el = (e.target as HTMLElement).closest<HTMLElement>('[data-ed-action]');
+    if (!el) return;
+    const action = el.dataset.edAction;
+    if (action === 'close') {
+      closeEditor();
+    } else if (action === 'set-type') {
+      const nextType = el.dataset.type as QrCardType;
+      if (nextType && nextType !== draft.type) {
+        draft = createEmptyDraft(nextType);
+        const titleEl = document.getElementById('ed-title') as HTMLInputElement | null;
+        if (titleEl) titleEl.value = '';
+        const pinnedEl = document.getElementById('ed-pinned') as HTMLInputElement | null;
+        if (pinnedEl) pinnedEl.checked = false;
+        updateEditorDynamicBody(true);
       }
-    });
+    } else if (action === 'set-platform') {
+      const plat = el.dataset.platform as SocialPlatform;
+      if (plat && plat !== draft.platform) {
+        draft.platform = plat;
+        const container = document.getElementById('editor-fields-container');
+        container?.querySelectorAll<HTMLElement>('.platform-btn[data-platform]').forEach((b) => {
+          b.classList.toggle('active', b.dataset.platform === plat);
+        });
+        const meta = getSocialPlatformMeta(plat);
+        const handleInput = document.getElementById('ed-social-handle') as HTMLInputElement | null;
+        if (handleInput) handleInput.placeholder = meta.placeholder;
+        const hint = document.getElementById('ed-social-preview');
+        if (hint) {
+          try {
+            hint.textContent = draft.handle.trim()
+              ? `Liên kết: ${normalizeSocialUrl(plat, draft.handle)}`
+              : meta.hint;
+          } catch {
+            hint.textContent = meta.hint;
+          }
+        }
+        scheduleEditorPreview();
+      }
+    } else if (action === 'toggle-pass') {
+      draft.showPassword = !draft.showPassword;
+      const passEl = document.getElementById('ed-wifi-pass') as HTMLInputElement | null;
+      if (passEl) passEl.type = draft.showPassword ? 'text' : 'password';
+      el.innerHTML = draft.showPassword ? icons.eyeOff(17) : icons.eye(17);
+    } else if (action === 'scan-image') {
+      const fileInput = document.getElementById('ed-scan-file') as HTMLInputElement | null;
+      fileInput?.click();
+    } else if (action === 'save') {
+      handleSaveEditor();
+    } else if (action === 'delete' && state.editingCardId) {
+      const card = state.cards.find((c) => c.id === state.editingCardId);
+      if (card && window.confirm(`Xóa thẻ "${card.title}" khỏi ví?`)) {
+        const isDemo = Boolean(card.isDemo);
+        state.cards = deleteCard(state.cards, card.id);
+        if (!isDemo) syncClient.markDirty([], [card.id]);
+        closeEditor();
+        renderMain();
+        showToast('Đã xóa mã QR.');
+      }
+    } else if (action === 'move-up' && state.editingCardId) {
+      const prevOrder = new Map(state.cards.map((c) => [c.id, c.order]));
+      state.cards = moveCardOrder(state.cards, state.editingCardId, -1);
+      const changedIds = state.cards.filter((c) => !c.isDemo && prevOrder.get(c.id) !== c.order).map((c) => c.id);
+      if (changedIds.length > 0) {
+        const now = Date.now();
+        state.cards = state.cards.map((c) => (changedIds.includes(c.id) ? { ...c, updatedAt: now } : c));
+        saveCards(state.cards);
+        syncClient.markDirty(changedIds);
+      }
+      renderMain();
+      showToast('Đã đưa thẻ lên trên.');
+    } else if (action === 'move-down' && state.editingCardId) {
+      const prevOrder = new Map(state.cards.map((c) => [c.id, c.order]));
+      state.cards = moveCardOrder(state.cards, state.editingCardId, 1);
+      const changedIds = state.cards.filter((c) => !c.isDemo && prevOrder.get(c.id) !== c.order).map((c) => c.id);
+      if (changedIds.length > 0) {
+        const now = Date.now();
+        state.cards = state.cards.map((c) => (changedIds.includes(c.id) ? { ...c, updatedAt: now } : c));
+        saveCards(state.cards);
+        syncClient.markDirty(changedIds);
+      }
+      renderMain();
+      showToast('Đã đưa thẻ xuống dưới.');
+    }
   });
 
+  const titleEl = document.getElementById('ed-title') as HTMLInputElement | null;
+  titleEl?.addEventListener('input', () => {
+    draft.title = titleEl.value;
+    scheduleEditorPreview();
+  });
+
+  const pinnedEl = document.getElementById('ed-pinned') as HTMLInputElement | null;
+  pinnedEl?.addEventListener('change', () => {
+    draft.pinned = pinnedEl.checked;
+  });
+
+  bindEditorDynamicFieldEvents();
+}
+
+function bindEditorDynamicFieldEvents(): void {
   const bindInput = (id: string, onChange: (val: string) => void) => {
     const el = document.getElementById(id) as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | null;
     if (!el) return;
@@ -1420,15 +1555,6 @@ function bindEditorEvents(): void {
       scheduleEditorPreview();
     });
   };
-
-  bindInput('ed-title', (v) => {
-    draft.title = v;
-  });
-
-  const pinnedEl = document.getElementById('ed-pinned') as HTMLInputElement | null;
-  pinnedEl?.addEventListener('change', () => {
-    draft.pinned = pinnedEl.checked;
-  });
 
   // VietQR fields
   const bankSearchEl = document.getElementById('ed-bank-search') as HTMLInputElement | null;
@@ -1464,7 +1590,7 @@ function bindEditorEvents(): void {
   const bankBinEl = document.getElementById('ed-bank-bin') as HTMLSelectElement | null;
   bankBinEl?.addEventListener('change', () => {
     draft.bankBin = bankBinEl.value;
-    renderOverlays();
+    updateEditorDynamicBody(false);
   });
 
   bindInput('ed-custom-bin', (v) => {
@@ -1490,7 +1616,7 @@ function bindEditorEvents(): void {
   const wifiEncEl = document.getElementById('ed-wifi-enc') as HTMLSelectElement | null;
   wifiEncEl?.addEventListener('change', () => {
     draft.encryption = wifiEncEl.value as WifiEncryption;
-    renderOverlays();
+    updateEditorDynamicBody(false);
   });
   bindInput('ed-wifi-pass', (v) => {
     draft.password = v;
@@ -1578,7 +1704,7 @@ async function handleScanImageFile(file: File): Promise<void> {
       return;
     }
     draft.content = raw;
-    renderOverlays();
+    updateEditorDynamicBody(false);
     showToast('Đã đọc nội dung từ ảnh QR!');
   } catch {
     showToast('Không thể giải mã ảnh QR này.');
@@ -1613,6 +1739,35 @@ function getSyncBadgeDisplay(): { cls: string; label: string } {
   if (sync.kind === 'offline') return { cls: 'warn', label: 'Đang Offline' };
   if (sync.kind === 'pending') return { cls: 'warn', label: `Chờ gửi (${sync.pendingCount})` };
   return { cls: 'ok', label: 'Đã đồng bộ' };
+}
+
+function updateSyncQrSlotInPlace(): void {
+  const slot = document.getElementById('sync-qr-slot');
+  const toggleBtn = document.getElementById('toggle-sync-qr-btn');
+  if (toggleBtn) {
+    const labelSpan = toggleBtn.querySelector('span');
+    if (labelSpan) labelSpan.textContent = state.showSyncQr ? 'Ẩn QR ghép máy' : 'Hiện QR ghép máy';
+  }
+  if (!slot) return;
+  if (!state.showSyncQr) {
+    slot.innerHTML = '';
+    return;
+  }
+  slot.innerHTML = `<div class="sync-qr-panel">
+    <div class="sync-qr-frame" id="sync-qr-frame"><span class="field-hint">Đang tạo QR…</span></div>
+    <span class="field-hint" style="text-align:center;">Dùng camera điện thoại khác quét mã này để ghép ví và đồng bộ D1 ngay.</span>
+  </div>`;
+  const frame = document.getElementById('sync-qr-frame');
+  if (frame && state.syncStatus.syncKey) {
+    const pairingUrl = `${window.location.origin}${window.location.pathname}?syncKey=${encodeURIComponent(state.syncStatus.syncKey)}`;
+    void renderQrSvg(pairingUrl)
+      .then((svg) => {
+        frame.innerHTML = svg;
+      })
+      .catch(() => {
+        frame.innerHTML = '<span class="field-hint">Không tạo được QR</span>';
+      });
+  }
 }
 
 function updateSettingsSyncUi(): void {
@@ -1683,18 +1838,20 @@ function buildSettingsHtml(): string {
 
             <div class="settings-btn-row">
               <button class="btn btn-primary btn-sm" data-set-action="sync-now" type="button">${icons.refresh(15)}<span>Đồng bộ ngay</span></button>
-              <button class="btn btn-secondary btn-sm" data-set-action="toggle-sync-qr" type="button">${icons.scanImage(15)}<span>${state.showSyncQr ? 'Ẩn QR ghép máy' : 'Hiện QR ghép máy'}</span></button>
+              <button id="toggle-sync-qr-btn" class="btn btn-secondary btn-sm" data-set-action="toggle-sync-qr" type="button">${icons.scanImage(15)}<span>${state.showSyncQr ? 'Ẩn QR ghép máy' : 'Hiện QR ghép máy'}</span></button>
               <button class="btn btn-secondary btn-sm" data-set-action="regen-sync-key" type="button">Tạo mã mới</button>
             </div>
 
-            ${
-              state.showSyncQr
-                ? `<div class="sync-qr-panel">
-                    <div class="sync-qr-frame" id="sync-qr-frame"><span class="field-hint">Đang tạo QR…</span></div>
-                    <span class="field-hint" style="text-align:center;">Dùng camera điện thoại khác quét mã này để ghép ví và đồng bộ D1 ngay.</span>
-                  </div>`
-                : ''
-            }
+            <div id="sync-qr-slot">
+              ${
+                state.showSyncQr
+                  ? `<div class="sync-qr-panel">
+                      <div class="sync-qr-frame" id="sync-qr-frame"><span class="field-hint">Đang tạo QR…</span></div>
+                      <span class="field-hint" style="text-align:center;">Dùng camera điện thoại khác quét mã này để ghép ví và đồng bộ D1 ngay.</span>
+                    </div>`
+                  : ''
+              }
+            </div>
 
             <div class="field">
               <label class="field-label" for="sync-link-input">Ghép với mã đồng bộ từ máy khác</label>
@@ -1833,7 +1990,7 @@ function bindSettingsEvents(): void {
         void copyText(state.syncStatus.syncKey, 'Đã chép mã đồng bộ!');
       } else if (action === 'toggle-sync-qr') {
         state.showSyncQr = !state.showSyncQr;
-        renderOverlays();
+        updateSyncQrSlotInPlace();
       } else if (action === 'sync-now') {
         if (!state.syncStatus.enabled) {
           syncClient.setEnabled(true);
@@ -1844,7 +2001,8 @@ function bindSettingsEvents(): void {
         if (window.confirm('Tạo mã đồng bộ mới sẽ ngắt liên kết với các thiết bị đang dùng mã cũ. Tiếp tục?')) {
           syncClient.regenerateSyncKey();
           state.showSyncQr = false;
-          renderOverlays();
+          updateSettingsSyncUi();
+          updateSyncQrSlotInPlace();
           showToast('Đã tạo mã đồng bộ mới!');
         }
       } else if (action === 'link-sync-key') {
