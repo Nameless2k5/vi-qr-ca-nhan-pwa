@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Ví QR Cá Nhân">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f766e" />
+      <stop offset="55%" stop-color="#0284c7" />
+      <stop offset="100%" stop-color="#4338ca" />
+    </linearGradient>
+    <linearGradient id="shine" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)" />
+  <rect x="0" y="0" width="512" height="256" rx="112" fill="url(#shine)" />
+  <!-- Wallet card body -->
+  <rect x="92" y="110" width="328" height="292" rx="44" fill="#ffffff" />
+  <rect x="120" y="138" width="272" height="236" rx="26" fill="#f8fafc" />
+  <!-- Top-left finder -->
+  <rect x="148" y="164" width="84" height="84" rx="16" fill="#0f172a" />
+  <rect x="164" y="180" width="52" height="52" rx="8" fill="#ffffff" />
+  <rect x="176" y="192" width="28" height="28" rx="6" fill="#0f766e" />
+  <!-- Top-right finder -->
+  <rect x="280" y="164" width="84" height="84" rx="16" fill="#0f172a" />
+  <rect x="296" y="180" width="52" height="52" rx="8" fill="#ffffff" />
+  <rect x="308" y="192" width="28" height="28" rx="6" fill="#0284c7" />
+  <!-- Bottom-left finder -->
+  <rect x="148" y="266" width="84" height="84" rx="16" fill="#0f172a" />
+  <rect x="164" y="282" width="52" height="52" rx="8" fill="#ffffff" />
+  <rect x="176" y="294" width="28" height="28" rx="6" fill="#4338ca" />
+  <!-- Bottom-right QR modules -->
+  <rect x="280" y="266" width="34" height="34" rx="8" fill="#0f172a" />
+  <rect x="330" y="266" width="34" height="34" rx="8" fill="#0f766e" />
+  <rect x="280" y="316" width="34" height="34" rx="8" fill="#0284c7" />
+  <rect x="330" y="316" width="34" height="34" rx="8" fill="#0f172a" />
+</svg>

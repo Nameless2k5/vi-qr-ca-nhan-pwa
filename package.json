@@ -1,0 +1,31 @@
+{
+  "name": "vi-qr-ca-nhan-pwa",
+  "private": true,
+  "version": "2.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "cf dev",
+    "dev:vite": "vite",
+    "build": "tsc --noEmit && tsc -p tsconfig.worker.json --noEmit && cf build",
+    "build:vercel": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "deploy": "cf deploy",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.worker.json --noEmit",
+    "test": "node --experimental-strip-types --test tests/*.test.ts",
+    "icons": "node scripts/generate-icons.mjs",
+    "db:migrate:local": "cf d1 migrations apply 03c18794-3e15-4c8e-93c0-054051388707 --local --dir ./migrations",
+    "db:migrate:remote": "cf d1 migrations apply 03c18794-3e15-4c8e-93c0-054051388707 --remote --dir ./migrations"
+  },
+  "dependencies": {
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "latest",
+    "@cloudflare/workers-types": "latest",
+    "@types/node": "^22.0.0",
+    "@types/qrcode": "^1.5.5",
+    "cf": "latest",
+    "typescript": "^5.7.3",
+    "vite": "latest"
+  }
+}
