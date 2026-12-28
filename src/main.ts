@@ -191,42 +191,46 @@ function createEmptyDraft(type: QrCardType): EditorDraft {
 
 function draftFromCard(card: QrCard): EditorDraft {
   const base = createEmptyDraft(card.type);
-  base.title = card.title;
-  base.pinned = card.pinned;
+  base.title = card.title ?? '';
+  base.pinned = Boolean(card.pinned);
   switch (card.type) {
     case 'vietqr': {
-      const known = findBankByBin(card.data.bankBin);
-      base.bankBin = known ? card.data.bankBin : 'custom';
-      base.customBin = known ? '' : card.data.bankBin;
-      base.accountNumber = card.data.accountNumber;
-      base.accountName = card.data.accountName;
-      base.amount = card.data.amount || '';
-      base.note = card.data.note || '';
+      const bin = card.data?.bankBin ?? '';
+      const known = findBankByBin(bin);
+      base.bankBin = known ? bin : 'custom';
+      base.customBin = known ? '' : bin;
+      base.accountNumber = card.data?.accountNumber ?? '';
+      base.accountName = card.data?.accountName ?? '';
+      base.amount = card.data?.amount ?? '';
+      base.note = card.data?.note ?? '';
       break;
     }
     case 'wifi':
-      base.ssid = card.data.ssid;
-      base.password = card.data.password;
-      base.encryption = card.data.encryption;
-      base.hidden = card.data.hidden;
+      base.ssid = card.data?.ssid ?? '';
+      base.password = card.data?.password ?? '';
+      base.encryption =
+        card.data?.encryption === 'WEP' || card.data?.encryption === 'nopass'
+          ? card.data.encryption
+          : 'WPA';
+      base.hidden = Boolean(card.data?.hidden);
       break;
     case 'vcard':
-      base.fullName = card.data.fullName;
-      base.phone = card.data.phone;
-      base.email = card.data.email;
-      base.org = card.data.org;
-      base.jobTitle = card.data.title;
-      base.url = card.data.url;
-      base.vcardNote = card.data.note;
+      base.fullName = card.data?.fullName ?? '';
+      base.phone = card.data?.phone ?? '';
+      base.email = card.data?.email ?? '';
+      base.org = card.data?.org ?? '';
+      base.jobTitle = card.data?.title ?? '';
+      base.url = card.data?.url ?? '';
+      base.vcardNote = card.data?.note ?? '';
       break;
     case 'social':
-      base.platform = card.data.platform;
-      base.handle = card.data.handle;
-      base.displayLabel = card.data.displayLabel || '';
+      base.platform = card.data?.platform || 'zalo';
+      base.handle = card.data?.handle ?? '';
+      base.displayLabel = card.data?.displayLabel ?? '';
       break;
     case 'custom':
-      base.content = card.data.content;
-      base.description = card.data.description || '';
+      base.content = card.data?.content ?? '';
+      base.description = card.data?.description ?? '';
       break;
   }
   return base;
@@ -321,8 +325,8 @@ function buildCardFromDraft(existing?: QrCard): QrCard {
   }
 }
 
-function escapeHtml(value: string): string {
-  return value
+function escapeHtml(value: unknown): string {
+  return String(value ?? '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -754,27 +758,32 @@ function renderOverlays(): void {
   const root = document.getElementById('overlays-root');
   if (!root) return;
 
-  if (state.editorOpen) {
-    root.innerHTML = buildEditorHtml();
-    bindEditorEvents();
-    void updateEditorPreview();
-    return;
-  }
+  try {
+    if (state.editorOpen) {
+      root.innerHTML = buildEditorHtml();
+      bindEditorEvents();
+      void updateEditorPreview();
+      return;
+    }
 
-  if (state.settingsOpen) {
-    root.innerHTML = buildSettingsHtml();
-    bindSettingsEvents();
-    return;
-  }
+    if (state.settingsOpen) {
+      root.innerHTML = buildSettingsHtml();
+      bindSettingsEvents();
+      return;
+    }
 
-  if (state.scanCardId) {
-    root.innerHTML = buildScanModalHtml();
-    bindScanEvents();
-    void updateScanQrStage();
-    return;
-  }
+    if (state.scanCardId) {
+      root.innerHTML = buildScanModalHtml();
+      bindScanEvents();
+      void updateScanQrStage();
+      return;
+    }
 
-  root.innerHTML = '';
+    root.innerHTML = '';
+  } catch (err) {
+    console.error('Overlay render error:', err);
+    showToast(err instanceof Error ? `Lỗi hiển thị: ${err.message}` : 'Không thể mở hộp thoại.');
+  }
 }
 
 function buildScanModalHtml(): string {
@@ -952,69 +961,76 @@ function bindScanEvents(): void {
   const modal = document.getElementById('scan-modal');
   if (!modal) return;
 
-  modal.querySelectorAll<HTMLElement>('[data-scan-action]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const action = btn.dataset.scanAction;
-      const card = state.cards.find((c) => c.id === state.scanCardId);
-      if (!action) return;
+  modal.addEventListener('click', (e) => {
+    const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-scan-action]');
+    if (!btn) return;
+    e.preventDefault();
+    e.stopPropagation();
 
-      if (action === 'close') {
-        closeScanModal();
-      } else if (action === 'prev') {
-        stepScanCard(-1);
-      } else if (action === 'next') {
-        stepScanCard(1);
-      } else if (action === 'toggle-bright') {
-        state.brightMode = !state.brightMode;
-        if (state.brightMode) void requestWakeLock();
-        else void releaseWakeLock();
-        modal.classList.toggle('bright-mode', state.brightMode);
-        btn.classList.toggle('active', state.brightMode);
-        const labelSpan = btn.querySelector('span');
-        if (labelSpan) labelSpan.textContent = state.brightMode ? 'Đang sáng' : 'Tăng sáng';
-      } else if (action === 'quick-amount' && card?.type === 'vietqr') {
-        state.runtimeAmount = btn.dataset.amount || '';
-        const amtInput = document.getElementById('runtime-amount-input') as HTMLInputElement | null;
-        if (amtInput) amtInput.value = state.runtimeAmount;
-        modal.querySelectorAll<HTMLElement>('.amount-chip[data-amount]').forEach((chip) => {
-          chip.classList.toggle('active', chip.dataset.amount === state.runtimeAmount);
-        });
-        void updateScanQrStage();
-      } else if (action === 'clear-amount' && card?.type === 'vietqr') {
-        state.runtimeAmount = '';
-        const amtInput = document.getElementById('runtime-amount-input') as HTMLInputElement | null;
-        if (amtInput) amtInput.value = '';
-        modal.querySelectorAll<HTMLElement>('.amount-chip[data-amount]').forEach((chip) => {
-          chip.classList.remove('active');
-        });
-        void updateScanQrStage();
-      } else if (action === 'toggle-wifi-pass' && card?.type === 'wifi') {
-        state.showWifiPassword = !state.showWifiPassword;
-        const passEl = document.getElementById('wifi-pass-display');
-        if (passEl) {
-          passEl.textContent = state.showWifiPassword
-            ? card.data.password
-            : '•'.repeat(Math.max(8, Math.min(16, card.data.password.length)));
-        }
-        btn.innerHTML = state.showWifiPassword ? icons.eyeOff(17) : icons.eye(17);
-      } else if (action === 'copy-wifi-pass' && card?.type === 'wifi') {
-        void copyText(card.data.password, 'Đã chép mật khẩu Wi-Fi!');
-      } else if (action === 'copy' && card) {
-        try {
-          void copyText(getCardCopyText(card, getRuntimeOverride(card)), 'Đã sao chép thông tin!');
-        } catch (err) {
-          showToast(err instanceof Error ? err.message : 'Không thể sao chép');
-        }
-      } else if (action === 'download' && card) {
-        void handleDownloadPng(card);
-      } else if (action === 'share' && card) {
-        void handleShareCard(card);
-      } else if (action === 'edit' && card) {
-        const id = card.id;
-        closeScanModal();
-        openEditor(id);
+    const action = btn.dataset.scanAction;
+    const card = state.cards.find((c) => c.id === state.scanCardId);
+    if (!action) return;
+
+    if (action === 'close') {
+      closeScanModal();
+    } else if (action === 'prev') {
+      stepScanCard(-1);
+    } else if (action === 'next') {
+      stepScanCard(1);
+    } else if (action === 'toggle-bright') {
+      state.brightMode = !state.brightMode;
+      if (state.brightMode) void requestWakeLock();
+      else void releaseWakeLock();
+      modal.classList.toggle('bright-mode', state.brightMode);
+      btn.classList.toggle('active', state.brightMode);
+      const labelSpan = btn.querySelector('span');
+      if (labelSpan) labelSpan.textContent = state.brightMode ? 'Đang sáng' : 'Tăng sáng';
+    } else if (action === 'quick-amount' && card?.type === 'vietqr') {
+      state.runtimeAmount = btn.dataset.amount || '';
+      const amtInput = document.getElementById('runtime-amount-input') as HTMLInputElement | null;
+      if (amtInput) amtInput.value = state.runtimeAmount;
+      modal.querySelectorAll<HTMLElement>('.amount-chip[data-amount]').forEach((chip) => {
+        chip.classList.toggle('active', chip.dataset.amount === state.runtimeAmount);
+      });
+      void updateScanQrStage();
+    } else if (action === 'clear-amount' && card?.type === 'vietqr') {
+      state.runtimeAmount = '';
+      const amtInput = document.getElementById('runtime-amount-input') as HTMLInputElement | null;
+      if (amtInput) amtInput.value = '';
+      modal.querySelectorAll<HTMLElement>('.amount-chip[data-amount]').forEach((chip) => {
+        chip.classList.remove('active');
+      });
+      void updateScanQrStage();
+    } else if (action === 'toggle-wifi-pass' && card?.type === 'wifi') {
+      state.showWifiPassword = !state.showWifiPassword;
+      const passEl = document.getElementById('wifi-pass-display');
+      if (passEl) {
+        passEl.textContent = state.showWifiPassword
+          ? card.data.password
+          : '•'.repeat(Math.max(8, Math.min(16, card.data.password.length)));
       }
-    });
+      btn.innerHTML = state.showWifiPassword ? icons.eyeOff(17) : icons.eye(17);
+    } else if (action === 'copy-wifi-pass' && card?.type === 'wifi') {
+      void copyText(card.data.password, 'Đã chép mật khẩu Wi-Fi!');
+    } else if (action === 'copy' && card) {
+      try {
+        void copyText(getCardCopyText(card, getRuntimeOverride(card)), 'Đã sao chép thông tin!');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Không thể sao chép');
+      }
+    } else if (action === 'download' && card) {
+      void handleDownloadPng(card);
+    } else if (action === 'share' && card) {
+      void handleShareCard(card);
+    } else if (action === 'edit' && card) {
+      const id = card.id;
+      // Atomic Scan -> Editor transition (never flashes empty Home overlay)
+      state.scanCardId = null;
+      state.brightMode = false;
+      state.showWifiPassword = false;
+      void releaseWakeLock();
+      openEditor(id);
+    }
   });
 
   const amountInput = document.getElementById('runtime-amount-input') as HTMLInputElement | null;
@@ -1442,11 +1458,22 @@ function bindEditorEvents(): void {
   const backdrop = document.getElementById('editor-backdrop');
   if (!backdrop) return;
 
+  const mountedAt = Date.now();
+  let pointerDownOnBackdrop = false;
+
+  backdrop.addEventListener('pointerdown', (e) => {
+    pointerDownOnBackdrop = e.target === backdrop;
+  });
+
   backdrop.addEventListener('click', (e) => {
     if (e.target === backdrop) {
-      closeEditor();
+      if (pointerDownOnBackdrop && Date.now() - mountedAt > 250) {
+        closeEditor();
+      }
+      pointerDownOnBackdrop = false;
       return;
     }
+    pointerDownOnBackdrop = false;
     const el = (e.target as HTMLElement).closest<HTMLElement>('[data-ed-action]');
     if (!el) return;
     const action = el.dataset.edAction;
@@ -1918,8 +1945,22 @@ function bindSettingsEvents(): void {
   if (!backdrop) return;
   let importMode: 'merge' | 'replace' = 'merge';
 
+  const mountedAt = Date.now();
+  let pointerDownOnBackdrop = false;
+
+  backdrop.addEventListener('pointerdown', (e) => {
+    pointerDownOnBackdrop = e.target === backdrop;
+  });
+
   backdrop.addEventListener('click', (e) => {
-    if (e.target === backdrop) closeSettings();
+    if (e.target === backdrop) {
+      if (pointerDownOnBackdrop && Date.now() - mountedAt > 250) {
+        closeSettings();
+      }
+      pointerDownOnBackdrop = false;
+      return;
+    }
+    pointerDownOnBackdrop = false;
   });
 
   if (state.showSyncQr && state.syncStatus.syncKey) {
