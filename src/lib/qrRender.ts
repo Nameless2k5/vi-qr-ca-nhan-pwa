@@ -132,6 +132,19 @@ export async function exportCardAsPng(
     const formatted = formatVnd(amount);
     const parts = [card.data.accountName.toUpperCase(), formatted ? `Số tiền: ${formatted}` : ''].filter(Boolean);
     detailLine = parts.join(' • ');
+  } else if (card.type === 'momo') {
+    if (card.data.mode === 'momo_link') {
+      detailLine = 'Quét bằng app MoMo để chuyển tiền';
+    } else {
+      const amount = override?.amount !== undefined ? override.amount : card.data.amount;
+      const formatted = formatVnd(amount);
+      const parts = [card.data.accountName.toUpperCase(), formatted ? `Số tiền: ${formatted}` : ''].filter(Boolean);
+      detailLine =
+        parts.join(' • ') ||
+        (card.data.mode === 'momo_vietqr'
+          ? 'Quét bằng MoMo hoặc app ngân hàng'
+          : 'Quét bằng app MoMo để chuyển tiền');
+    }
   } else if (card.type === 'wifi') {
     detailLine = card.data.encryption === 'nopass' ? 'Mạng mở — Quét để kết nối' : 'Quét bằng camera để tự kết nối Wi-Fi';
   } else if (card.type === 'vcard') {

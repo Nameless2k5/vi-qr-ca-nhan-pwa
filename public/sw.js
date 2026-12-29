@@ -1,4 +1,4 @@
-const CACHE_NAME = 'vi-qr-wallet-v4';
+const CACHE_NAME = 'vi-qr-wallet-v5';
 const APP_SHELL = [
   './',
   './index.html',

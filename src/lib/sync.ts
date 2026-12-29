@@ -1,10 +1,11 @@
-import type { QrCard, QrCardType, SocialPlatform, SyncMeta, SyncQrCardDTO, WifiEncryption } from '../types.ts';
+import type { MomoQrMode, QrCard, QrCardType, SocialPlatform, SyncMeta, SyncQrCardDTO, WifiEncryption } from '../types.ts';
 import { sortCards } from './storage.ts';
 
 export const SYNC_META_KEY = 'vi_qr_wallet_sync_v1';
 const SYNC_KEY_RE = /^[A-Za-z0-9_-]{12,128}$/;
 
-const VALID_TYPES = new Set<QrCardType>(['vietqr', 'wifi', 'vcard', 'social', 'custom']);
+const VALID_TYPES = new Set<QrCardType>(['vietqr', 'momo', 'wifi', 'vcard', 'social', 'custom']);
+const VALID_MOMO_MODES = new Set<MomoQrMode>(['momo_p2p', 'momo_vietqr', 'momo_link']);
 const VALID_WIFI_ENC = new Set<WifiEncryption>(['WPA', 'WEP', 'nopass']);
 const VALID_SOCIAL = new Set<SocialPlatform>([
   'zalo',
@@ -266,6 +267,27 @@ function dtoToQrCard(dto: SyncQrCardDTO): QrCard | null {
           amount: typeof d.amount === 'string' ? d.amount : '',
           note: typeof d.note === 'string' ? d.note : '',
           serviceCode: d.serviceCode === 'QRIBFTTC' ? 'QRIBFTTC' : 'QRIBFTTA',
+        },
+      };
+    }
+    case 'momo': {
+      const modeRaw = typeof d.mode === 'string' ? d.mode : 'momo_p2p';
+      const mode: MomoQrMode = VALID_MOMO_MODES.has(modeRaw as MomoQrMode)
+        ? (modeRaw as MomoQrMode)
+        : 'momo_p2p';
+      const phone = typeof d.phone === 'string' ? d.phone.trim() : '';
+      const rawPayload = typeof d.rawPayload === 'string' ? d.rawPayload.trim() : '';
+      if (mode === 'momo_link' ? !rawPayload : !phone) return null;
+      return {
+        ...base,
+        type: 'momo',
+        data: {
+          mode,
+          phone,
+          accountName: typeof d.accountName === 'string' ? d.accountName : '',
+          amount: typeof d.amount === 'string' ? d.amount : '',
+          note: typeof d.note === 'string' ? d.note : '',
+          rawPayload: rawPayload || undefined,
         },
       };
     }

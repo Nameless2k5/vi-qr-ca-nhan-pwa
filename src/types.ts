@@ -1,4 +1,15 @@
-export type QrCardType = 'vietqr' | 'wifi' | 'vcard' | 'social' | 'custom';
+export type QrCardType = 'vietqr' | 'momo' | 'wifi' | 'vcard' | 'social' | 'custom';
+
+export type MomoQrMode = 'momo_p2p' | 'momo_vietqr' | 'momo_link';
+
+export interface MomoData {
+  mode: MomoQrMode;
+  phone: string;
+  accountName: string;
+  amount?: string;
+  note?: string;
+  rawPayload?: string;
+}
 
 export type SocialPlatform =
   | 'zalo'
@@ -88,7 +99,12 @@ export interface CustomCard extends BaseQrCard {
   data: CustomData;
 }
 
-export type QrCard = VietQrCard | WifiCard | VCardCard | SocialCard | CustomCard;
+export interface MomoCard extends BaseQrCard {
+  type: 'momo';
+  data: MomoData;
+}
+
+export type QrCard = VietQrCard | MomoCard | WifiCard | VCardCard | SocialCard | CustomCard;
 
 export interface VietQrRuntimeOverride {
   amount?: string;

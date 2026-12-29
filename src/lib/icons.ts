@@ -6,6 +6,7 @@ const baseAttrs = (size: number) =>
 export const icons = {
   logo: (size = 24) => `<svg ${baseAttrs(size)}><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M14 14h3v3h-3z"/><path d="M20 14v3"/><path d="M14 20h6"/></svg>`,
   bank: (size = 20) => `<svg ${baseAttrs(size)}><path d="M3 10h18"/><path d="M5 10v8"/><path d="M9 10v8"/><path d="M15 10v8"/><path d="M19 10v8"/><path d="M3 18h18"/><path d="M12 3l9 5H3l9-5z"/></svg>`,
+  momo: (size = 20) => `<svg ${baseAttrs(size)}><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M16 12h4"/><circle cx="16" cy="12" r="1" fill="currentColor"/><path d="M6 15V9l3 3.5L12 9v6"/></svg>`,
   wifi: (size = 20) => `<svg ${baseAttrs(size)}><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1" fill="currentColor"/></svg>`,
   vcard: (size = 20) => `<svg ${baseAttrs(size)}><rect x="2" y="5" width="20" height="14" rx="2"/><circle cx="9" cy="11" r="2"/><path d="M6 16a3 3 0 0 1 6 0"/><path d="M15 10h4"/><path d="M15 14h3"/></svg>`,
   social: (size = 20) => `<svg ${baseAttrs(size)}><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.59 13.51l6.83 3.98"/><path d="M15.41 6.51l-6.82 3.98"/></svg>`,
@@ -43,6 +44,8 @@ export function cardTypeIcon(type: QrCardType, size = 20): string {
   switch (type) {
     case 'vietqr':
       return icons.bank(size);
+    case 'momo':
+      return icons.momo(size);
     case 'wifi':
       return icons.wifi(size);
     case 'vcard':

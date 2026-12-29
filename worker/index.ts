@@ -11,7 +11,8 @@ interface RuntimeBindings {
   ASSETS?: Fetcher;
 }
 
-type QrCardType = 'vietqr' | 'wifi' | 'vcard' | 'social' | 'custom';
+type QrCardType = 'vietqr' | 'momo' | 'wifi' | 'vcard' | 'social' | 'custom';
+type MomoQrMode = 'momo_p2p' | 'momo_vietqr' | 'momo_link';
 type WifiEncryption = 'WPA' | 'WEP' | 'nopass';
 type SocialPlatform =
   | 'zalo'
@@ -56,7 +57,8 @@ const MAX_CARDS_PER_PUSH = 300;
 const ID_RE = /^[A-Za-z0-9_-]{3,120}$/;
 const SYNC_KEY_RE = /^[A-Za-z0-9_-]{12,128}$/;
 
-const VALID_TYPES = new Set<QrCardType>(['vietqr', 'wifi', 'vcard', 'social', 'custom']);
+const VALID_TYPES = new Set<QrCardType>(['vietqr', 'momo', 'wifi', 'vcard', 'social', 'custom']);
+const VALID_MOMO_MODES = new Set<MomoQrMode>(['momo_p2p', 'momo_vietqr', 'momo_link']);
 const VALID_WIFI_ENC = new Set<WifiEncryption>(['WPA', 'WEP', 'nopass']);
 const VALID_SOCIAL = new Set<SocialPlatform>([
   'zalo',
@@ -144,6 +146,22 @@ function sanitizeCardData(type: QrCardType, rawData: unknown): Record<string, un
         note: clampStr(d.note, 80),
         serviceCode: d.serviceCode === 'QRIBFTTC' ? 'QRIBFTTC' : 'QRIBFTTA',
       };
+    }
+    case 'momo': {
+      const modeRaw = clampStr(d.mode, 20) as MomoQrMode;
+      const mode: MomoQrMode = VALID_MOMO_MODES.has(modeRaw) ? modeRaw : 'momo_p2p';
+      const phone = clampStr(d.phone, 24).replace(/[\s().-]/g, '');
+      const rawPayload = clampStr(d.rawPayload, 2000);
+      if (mode === 'momo_link' ? !rawPayload : !phone) return null;
+      const out: Record<string, unknown> = {
+        mode,
+        phone,
+        accountName: clampStr(d.accountName, 100),
+        amount: clampStr(d.amount, 16).replace(/\D/g, ''),
+        note: clampStr(d.note, 80),
+      };
+      if (rawPayload) out.rawPayload = rawPayload;
+      return out;
     }
     case 'wifi': {
       const ssid = clampStr(d.ssid, 64);

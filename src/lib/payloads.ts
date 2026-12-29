@@ -6,6 +6,7 @@ import type {
   VietQrRuntimeOverride,
   WifiData,
 } from '../types.ts';
+import { MOMO_ACCENT_COLOR, buildMomoPayload, formatMomoPhone } from './momo.ts';
 import { buildVietQrPayload, sanitizeAmount } from './vietqr.ts';
 
 export interface SocialPlatformMeta {
@@ -37,6 +38,8 @@ export function getCardTypeLabel(type: QrCardType): string {
   switch (type) {
     case 'vietqr':
       return 'VietQR';
+    case 'momo':
+      return 'MoMo';
     case 'wifi':
       return 'Wi-Fi';
     case 'vcard':
@@ -53,6 +56,8 @@ export function getCardAccentColor(card: QrCard): string {
   switch (card.type) {
     case 'vietqr':
       return '#0f766e';
+    case 'momo':
+      return MOMO_ACCENT_COLOR;
     case 'wifi':
       return '#0284c7';
     case 'vcard':
@@ -180,6 +185,8 @@ export function buildCardPayload(card: QrCard, override?: VietQrRuntimeOverride)
         note: override?.note !== undefined ? override.note : card.data.note,
         serviceCode: card.data.serviceCode,
       });
+    case 'momo':
+      return buildMomoPayload(card.data, override);
     case 'wifi':
       return buildWifiPayload(card.data);
     case 'vcard':
@@ -211,6 +218,15 @@ export function getCardSubtitle(card: QrCard): string {
   switch (card.type) {
     case 'vietqr':
       return `${card.data.bankShortName || card.data.bankBin} • ${formatAccountNumber(card.data.accountNumber)}`;
+    case 'momo': {
+      if (card.data.mode === 'momo_link') {
+        return card.data.accountName?.trim()
+          ? `MoMo • ${card.data.accountName.trim()}`
+          : 'MoMo • Link / QR gốc';
+      }
+      const modeLabel = card.data.mode === 'momo_vietqr' ? 'MoMo Đa năng' : 'MoMo';
+      return `${modeLabel} • ${formatMomoPhone(card.data.phone)}`;
+    }
     case 'wifi': {
       const encLabel = card.data.encryption === 'nopass' ? 'Mở' : card.data.encryption;
       return `${card.data.ssid} • ${encLabel}`;
@@ -237,6 +253,20 @@ export function getCardCopyText(card: QrCard, override?: VietQrRuntimeOverride):
       const note = override?.note !== undefined ? override.note : card.data.note;
       if (amount && sanitizeAmount(amount)) lines.push(`Số tiền: ${formatVnd(amount)}`);
       if (note?.trim()) lines.push(`Nội dung: ${note.trim()}`);
+      return lines.filter(Boolean).join('\n');
+    }
+    case 'momo': {
+      if (card.data.mode === 'momo_link') {
+        return (card.data.rawPayload || '').trim();
+      }
+      const lines = [
+        `MoMo - ${card.data.phone}`,
+        card.data.accountName ? `Chủ ví: ${card.data.accountName}` : '',
+      ];
+      const amount = override?.amount !== undefined ? override.amount : card.data.amount;
+      const note = override?.note !== undefined ? override.note : card.data.note;
+      if (amount && sanitizeAmount(amount)) lines.push(`Số tiền: ${formatVnd(amount)}`);
+      if (note?.trim()) lines.push(`Lời nhắn: ${note.trim()}`);
       return lines.filter(Boolean).join('\n');
     }
     case 'wifi':

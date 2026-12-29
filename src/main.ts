@@ -31,8 +31,16 @@ import {
   type ThemeMode,
 } from './lib/storage.ts';
 import { OfflineSyncClient } from './lib/syncClient.ts';
+import { MOMO_ACCENT_COLOR, normalizeMomoLinkOrPayload, normalizeMomoPhone } from './lib/momo.ts';
 import { sanitizeAmount } from './lib/vietqr.ts';
-import type { QrCard, QrCardType, SocialPlatform, SyncStatusSnapshot, WifiEncryption } from './types.ts';
+import type {
+  MomoQrMode,
+  QrCard,
+  QrCardType,
+  SocialPlatform,
+  SyncStatusSnapshot,
+  WifiEncryption,
+} from './types.ts';
 
 type FilterType = 'all' | QrCardType;
 
@@ -132,6 +140,13 @@ interface EditorDraft {
   accountName: string;
   amount: string;
   note: string;
+  // MoMo
+  momoMode: MomoQrMode;
+  momoPhone: string;
+  momoName: string;
+  momoAmount: string;
+  momoNote: string;
+  momoRawPayload: string;
   // Wi-Fi
   ssid: string;
   password: string;
@@ -169,6 +184,12 @@ function createEmptyDraft(type: QrCardType): EditorDraft {
     accountName: '',
     amount: '',
     note: '',
+    momoMode: 'momo_p2p',
+    momoPhone: '',
+    momoName: '',
+    momoAmount: '',
+    momoNote: '',
+    momoRawPayload: '',
     ssid: '',
     password: '',
     encryption: 'WPA',
@@ -205,6 +226,17 @@ function draftFromCard(card: QrCard): EditorDraft {
       base.note = card.data?.note ?? '';
       break;
     }
+    case 'momo':
+      base.momoMode =
+        card.data?.mode === 'momo_vietqr' || card.data?.mode === 'momo_link'
+          ? card.data.mode
+          : 'momo_p2p';
+      base.momoPhone = card.data?.phone ?? '';
+      base.momoName = card.data?.accountName ?? '';
+      base.momoAmount = card.data?.amount ?? '';
+      base.momoNote = card.data?.note ?? '';
+      base.momoRawPayload = card.data?.rawPayload ?? '';
+      break;
     case 'wifi':
       base.ssid = card.data?.ssid ?? '';
       base.password = card.data?.password ?? '';
@@ -265,6 +297,29 @@ function buildCardFromDraft(existing?: QrCard): QrCard {
           amount: sanitizeAmount(draft.amount),
           note: draft.note.trim(),
           serviceCode: 'QRIBFTTA',
+        },
+      };
+    }
+    case 'momo': {
+      const cleanPhone = normalizeMomoPhone(draft.momoPhone);
+      const defaultTitle =
+        draft.momoMode === 'momo_vietqr'
+          ? 'MoMo Đa năng'
+          : draft.momoMode === 'momo_link'
+            ? 'MoMo QR'
+            : 'MoMo Nhận Tiền';
+      return {
+        ...base,
+        type: 'momo',
+        title: draft.title.trim() || defaultTitle,
+        accentColor: MOMO_ACCENT_COLOR,
+        data: {
+          mode: draft.momoMode,
+          phone: cleanPhone,
+          accountName: draft.momoName.trim().toUpperCase(),
+          amount: sanitizeAmount(draft.momoAmount),
+          note: draft.momoNote.trim(),
+          rawPayload: draft.momoRawPayload.trim() || undefined,
         },
       };
     }
@@ -419,8 +474,13 @@ function openScanModal(cardId: string): void {
   if (!card) return;
   state.scanCardId = cardId;
   state.showWifiPassword = false;
-  state.runtimeAmount = card.type === 'vietqr' ? card.data.amount || '' : '';
-  state.runtimeNote = card.type === 'vietqr' ? card.data.note || '' : '';
+  if (card.type === 'vietqr' || (card.type === 'momo' && card.data.mode !== 'momo_link')) {
+    state.runtimeAmount = card.data.amount || '';
+    state.runtimeNote = card.data.note || '';
+  } else {
+    state.runtimeAmount = '';
+    state.runtimeNote = '';
+  }
   if (state.brightMode) void requestWakeLock();
   renderOverlays();
 }
@@ -462,7 +522,9 @@ function closeSettings(): void {
 }
 
 function getRuntimeOverride(card: QrCard) {
-  if (card.type !== 'vietqr') return undefined;
+  if (card.type !== 'vietqr' && !(card.type === 'momo' && card.data.mode !== 'momo_link')) {
+    return undefined;
+  }
   return {
     amount: state.runtimeAmount,
     note: state.runtimeNote,
@@ -536,7 +598,9 @@ function buildCardListHtml(filtered: QrCard[]): string {
       const accent = getCardAccentColor(card);
       const subtitle = getCardSubtitle(card);
       const amountPill =
-        card.type === 'vietqr' && card.data.amount && sanitizeAmount(card.data.amount)
+        (card.type === 'vietqr' || (card.type === 'momo' && card.data.mode !== 'momo_link')) &&
+        card.data.amount &&
+        sanitizeAmount(card.data.amount)
           ? `<span class="card-amount-pill">${escapeHtml(formatVnd(card.data.amount))}</span>`
           : '';
       return `
@@ -682,6 +746,7 @@ function renderMain(): void {
   const filters: Array<{ id: FilterType; label: string }> = [
     { id: 'all', label: 'Tất cả' },
     { id: 'vietqr', label: 'VietQR' },
+    { id: 'momo', label: 'MoMo' },
     { id: 'wifi', label: 'Wi-Fi' },
     { id: 'vcard', label: 'Danh thiếp' },
     { id: 'social', label: 'Zalo / MXH' },
@@ -798,11 +863,18 @@ function buildScanModalHtml(): string {
   const detailSub =
     card.type === 'vietqr'
       ? card.data.accountName
-      : card.type === 'vcard'
-        ? [card.data.title, card.data.org].filter(Boolean).join(' — ')
-        : card.type === 'social'
-          ? normalizeSocialUrl(card.data.platform, card.data.handle)
-          : '';
+      : card.type === 'momo'
+        ? card.data.mode === 'momo_link'
+          ? card.data.rawPayload || ''
+          : [card.data.accountName, card.data.mode === 'momo_vietqr' ? 'Quét bằng MoMo hoặc app ngân hàng' : 'Quét bằng app MoMo'].filter(Boolean).join(' • ')
+        : card.type === 'vcard'
+          ? [card.data.title, card.data.org].filter(Boolean).join(' — ')
+          : card.type === 'social'
+            ? normalizeSocialUrl(card.data.platform, card.data.handle)
+            : '';
+
+  const supportsRuntimeAmount =
+    card.type === 'vietqr' || (card.type === 'momo' && card.data.mode !== 'momo_link');
 
   const canShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
 
@@ -841,7 +913,7 @@ function buildScanModalHtml(): string {
         </div>
 
         ${
-          card.type === 'vietqr'
+          supportsRuntimeAmount
             ? `<div class="runtime-panel">
                 <div class="chip-row">
                   ${[
@@ -985,7 +1057,10 @@ function bindScanEvents(): void {
       btn.classList.toggle('active', state.brightMode);
       const labelSpan = btn.querySelector('span');
       if (labelSpan) labelSpan.textContent = state.brightMode ? 'Đang sáng' : 'Tăng sáng';
-    } else if (action === 'quick-amount' && card?.type === 'vietqr') {
+    } else if (
+      action === 'quick-amount' &&
+      (card?.type === 'vietqr' || (card?.type === 'momo' && card.data.mode !== 'momo_link'))
+    ) {
       state.runtimeAmount = btn.dataset.amount || '';
       const amtInput = document.getElementById('runtime-amount-input') as HTMLInputElement | null;
       if (amtInput) amtInput.value = state.runtimeAmount;
@@ -993,7 +1068,10 @@ function bindScanEvents(): void {
         chip.classList.toggle('active', chip.dataset.amount === state.runtimeAmount);
       });
       void updateScanQrStage();
-    } else if (action === 'clear-amount' && card?.type === 'vietqr') {
+    } else if (
+      action === 'clear-amount' &&
+      (card?.type === 'vietqr' || (card?.type === 'momo' && card.data.mode !== 'momo_link'))
+    ) {
       state.runtimeAmount = '';
       const amtInput = document.getElementById('runtime-amount-input') as HTMLInputElement | null;
       if (amtInput) amtInput.value = '';
@@ -1140,6 +1218,7 @@ function buildEditorHtml(): string {
   const existing = isEditing ? state.cards.find((c) => c.id === state.editingCardId) : undefined;
   const types: Array<{ id: QrCardType; label: string }> = [
     { id: 'vietqr', label: 'VietQR' },
+    { id: 'momo', label: 'MoMo' },
     { id: 'wifi', label: 'Wi-Fi' },
     { id: 'vcard', label: 'Danh thiếp' },
     { id: 'social', label: 'Zalo/MXH' },
@@ -1279,6 +1358,88 @@ function buildEditorTypeFieldsHtml(): string {
           <input id="ed-note" class="input" type="text" maxlength="50" placeholder="VD: Thanh toan" value="${escapeHtml(draft.note)}" />
         </div>
       </div>
+    `;
+  }
+
+  if (draft.type === 'momo') {
+    const modeOptions: Array<{ id: MomoQrMode; label: string }> = [
+      { id: 'momo_p2p', label: 'QR MoMo' },
+      { id: 'momo_vietqr', label: 'Đa năng' },
+      { id: 'momo_link', label: 'Link / Ảnh QR' },
+    ];
+    let linkHint = 'Dán link me.momo.vn/... hoặc chuỗi QR lấy từ nút "Nhận tiền" trong app MoMo.';
+    if (draft.momoMode === 'momo_link' && draft.momoRawPayload.trim()) {
+      try {
+        linkHint = `Sẽ tạo QR cho: ${normalizeMomoLinkOrPayload(draft.momoRawPayload)}`;
+      } catch {
+        // keep default hint
+      }
+    }
+    return `
+      <div class="field">
+        <span class="field-label">Kiểu mã QR MoMo</span>
+        <div class="momo-mode-grid">
+          ${modeOptions
+            .map(
+              (m) => `
+            <button
+              class="platform-btn ${draft.momoMode === m.id ? 'active' : ''}"
+              style="--plat-color:${MOMO_ACCENT_COLOR}"
+              data-ed-action="set-momo-mode"
+              data-mode="${m.id}"
+              type="button"
+            >${escapeHtml(m.label)}</button>`
+            )
+            .join('')}
+        </div>
+        <span class="field-hint">
+          ${
+            draft.momoMode === 'momo_p2p'
+              ? 'Quét trực tiếp bằng app MoMo (2|99|...), đổi nhanh số tiền ngay khi quét.'
+              : draft.momoMode === 'momo_vietqr'
+                ? 'Chuẩn VietQR BIN 971025 — quét được cả bằng MoMo lẫn app ngân hàng.'
+                : 'Dùng đúng link me.momo.vn hoặc mã QR gốc từ ảnh chụp app MoMo.'
+          }
+        </span>
+      </div>
+      ${
+        draft.momoMode === 'momo_link'
+          ? `<div class="field">
+              <label class="field-label" for="ed-momo-raw">Link me.momo.vn hoặc nội dung QR MoMo *</label>
+              <textarea id="ed-momo-raw" class="textarea" placeholder="https://me.momo.vn/... hoặc chuỗi 2|99|..." required>${escapeHtml(draft.momoRawPayload)}</textarea>
+              <span class="field-hint" id="ed-momo-link-hint">${escapeHtml(linkHint)}</span>
+            </div>
+            <div class="field">
+              <label class="field-label" for="ed-momo-name">Tên chủ ví (hiển thị phụ, tùy chọn)</label>
+              <input id="ed-momo-name" class="input" type="text" placeholder="NGUYEN VAN AN" value="${escapeHtml(draft.momoName)}" />
+            </div>
+            <div>
+              <input id="ed-scan-file" type="file" accept="image/*" class="hidden" />
+              <button class="btn btn-secondary btn-sm" data-ed-action="scan-image" type="button">
+                ${icons.scanImage(16)}<span>Đọc từ ảnh QR MoMo</span>
+              </button>
+            </div>`
+          : `<div class="field-row">
+              <div class="field">
+                <label class="field-label" for="ed-momo-phone">Số điện thoại MoMo *</label>
+                <input id="ed-momo-phone" class="input" type="tel" inputmode="tel" placeholder="0901234567" value="${escapeHtml(draft.momoPhone)}" required />
+              </div>
+              <div class="field">
+                <label class="field-label" for="ed-momo-name">Tên chủ ví</label>
+                <input id="ed-momo-name" class="input" type="text" placeholder="NGUYEN VAN AN" value="${escapeHtml(draft.momoName)}" />
+              </div>
+            </div>
+            <div class="field-row">
+              <div class="field">
+                <label class="field-label" for="ed-momo-amount">Số tiền mặc định (tùy chọn)</label>
+                <input id="ed-momo-amount" class="input" type="text" inputmode="numeric" placeholder="Để trống nếu nhập sau" value="${escapeHtml(draft.momoAmount)}" />
+              </div>
+              <div class="field">
+                <label class="field-label" for="ed-momo-note">Lời nhắn mặc định (tùy chọn)</label>
+                <input id="ed-momo-note" class="input" type="text" maxlength="50" placeholder="VD: Chuyen tien" value="${escapeHtml(draft.momoNote)}" />
+              </div>
+            </div>`
+      }
     `;
   }
 
@@ -1489,6 +1650,12 @@ function bindEditorEvents(): void {
         if (pinnedEl) pinnedEl.checked = false;
         updateEditorDynamicBody(true);
       }
+    } else if (action === 'set-momo-mode') {
+      const nextMode = el.dataset.mode as MomoQrMode;
+      if (nextMode && nextMode !== draft.momoMode) {
+        draft.momoMode = nextMode;
+        updateEditorDynamicBody(false);
+      }
     } else if (action === 'set-platform') {
       const plat = el.dataset.platform as SocialPlatform;
       if (plat && plat !== draft.platform) {
@@ -1636,6 +1803,33 @@ function bindEditorDynamicFieldEvents(): void {
     draft.note = v;
   });
 
+  // MoMo fields
+  bindInput('ed-momo-phone', (v) => {
+    draft.momoPhone = v;
+  });
+  bindInput('ed-momo-name', (v) => {
+    draft.momoName = v;
+  });
+  bindInput('ed-momo-amount', (v) => {
+    draft.momoAmount = v.replace(/\D/g, '');
+  });
+  bindInput('ed-momo-note', (v) => {
+    draft.momoNote = v;
+  });
+  bindInput('ed-momo-raw', (v) => {
+    draft.momoRawPayload = v;
+    const hint = document.getElementById('ed-momo-link-hint');
+    if (hint) {
+      try {
+        hint.textContent = v.trim()
+          ? `Sẽ tạo QR cho: ${normalizeMomoLinkOrPayload(v)}`
+          : 'Dán link me.momo.vn/... hoặc chuỗi QR lấy từ nút "Nhận tiền" trong app MoMo.';
+      } catch {
+        hint.textContent = 'Dán link me.momo.vn/... hoặc chuỗi QR lấy từ nút "Nhận tiền" trong app MoMo.';
+      }
+    }
+  });
+
   // Wi-Fi fields
   bindInput('ed-ssid', (v) => {
     draft.ssid = v;
@@ -1730,7 +1924,12 @@ async function handleScanImageFile(file: File): Promise<void> {
       showToast('Không tìm thấy mã QR rõ nét trong ảnh.');
       return;
     }
-    draft.content = raw;
+    if (draft.type === 'momo') {
+      draft.momoMode = 'momo_link';
+      draft.momoRawPayload = raw;
+    } else {
+      draft.content = raw;
+    }
     updateEditorDynamicBody(false);
     showToast('Đã đọc nội dung từ ảnh QR!');
   } catch {
@@ -2226,7 +2425,7 @@ function applyUrlShortcut(): void {
   }
   const typeParam = params.get('type');
   const actionParam = params.get('action');
-  if (typeParam && ['vietqr', 'wifi', 'vcard', 'social', 'custom'].includes(typeParam)) {
+  if (typeParam && ['vietqr', 'momo', 'wifi', 'vcard', 'social', 'custom'].includes(typeParam)) {
     state.filter = typeParam as QrCardType;
   }
   if (actionParam === 'add') {

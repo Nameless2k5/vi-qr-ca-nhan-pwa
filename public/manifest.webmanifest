@@ -37,6 +37,12 @@
       "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192" }]
     },
     {
+      "name": "MoMo",
+      "short_name": "MoMo",
+      "url": "./?type=momo",
+      "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
       "name": "Wi-Fi nhà",
       "short_name": "Wi-Fi",
       "url": "./?type=wifi",

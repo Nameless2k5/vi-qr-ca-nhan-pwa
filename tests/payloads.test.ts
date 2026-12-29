@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  MOMO_BIN,
+  buildMomoPayload,
+  normalizeMomoPhone,
+} from '../src/lib/momo.ts';
+import {
   buildVCardPayload,
   buildWifiPayload,
   normalizeSocialUrl,
@@ -133,6 +138,71 @@ describe('Social URL normalizer', () => {
     assert.equal(
       normalizeSocialUrl('zalo', 'https://zaloapp.com/qr/p/abc123'),
       'https://zaloapp.com/qr/p/abc123'
+    );
+  });
+});
+
+describe('MoMo QR payload builder', () => {
+  it('normalizes Vietnamese phone numbers for MoMo', () => {
+    assert.equal(normalizeMomoPhone('0901 234 567'), '0901234567');
+    assert.equal(normalizeMomoPhone('+84 901-234-567'), '0901234567');
+    assert.equal(normalizeMomoPhone('84901234567'), '0901234567');
+  });
+
+  it('builds standard MoMo P2P QR payload (static & dynamic)', () => {
+    const staticQr = buildMomoPayload({
+      mode: 'momo_p2p',
+      phone: '0901 234 567',
+      accountName: 'NGUYEN VAN|AN',
+    });
+    assert.equal(staticQr, '2|99|0901234567|NGUYEN VAN AN||0|0|0||transfer_myqr');
+
+    const dynamicQr = buildMomoPayload(
+      { mode: 'momo_p2p', phone: '0901234567', accountName: 'NGUYEN VAN AN' },
+      { amount: '100.000', note: 'Ca phe|sang' }
+    );
+    assert.equal(dynamicQr, '2|99|0901234567|NGUYEN VAN AN||0|0|100000|Ca phe sang|transfer_myqr');
+  });
+
+  it('builds MoMo VietQR interoperable payload using NAPAS BIN 971025', () => {
+    const payload = buildMomoPayload(
+      { mode: 'momo_vietqr', phone: '0901234567', accountName: 'NGUYEN VAN AN' },
+      { amount: '50000', note: 'Trả tiền trà sữa' }
+    );
+    const tags = parseEmvTlv(payload);
+    assert.equal(tags.get('01'), '12');
+    assert.equal(tags.get('54'), '50000');
+    const merchant = parseEmvTlv(tags.get('38') ?? '');
+    const beneficiary = parseEmvTlv(merchant.get('01') ?? '');
+    assert.equal(beneficiary.get('00'), MOMO_BIN);
+    assert.equal(beneficiary.get('01'), '0901234567');
+    assert.equal(tags.get('63'), crc16CcittFalse(payload.slice(0, -4)));
+  });
+
+  it('handles MoMo link handle, full URL, and raw QR payload verbatim', () => {
+    assert.equal(
+      buildMomoPayload({ mode: 'momo_link', phone: '', accountName: '', rawPayload: 'nguyenvanan' }),
+      'https://me.momo.vn/nguyenvanan'
+    );
+    assert.equal(
+      buildMomoPayload({
+        mode: 'momo_link',
+        phone: '',
+        accountName: '',
+        rawPayload: 'https://me.momo.vn/abc123',
+      }),
+      'https://me.momo.vn/abc123'
+    );
+    const rawP2p = '2|99|0901234567|AN||0|0|0||transfer_p2p';
+    assert.equal(
+      buildMomoPayload({ mode: 'momo_link', phone: '', accountName: '', rawPayload: rawP2p }),
+      rawP2p
+    );
+  });
+
+  it('throws on invalid MoMo phone number', () => {
+    assert.throws(() =>
+      buildMomoPayload({ mode: 'momo_p2p', phone: '12345', accountName: '' })
     );
   });
 });

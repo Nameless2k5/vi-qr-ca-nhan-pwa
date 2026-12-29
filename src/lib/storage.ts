@@ -1,11 +1,12 @@
-import type { QrCard, QrCardType, SocialPlatform, WifiEncryption } from '../types.ts';
+import type { MomoQrMode, QrCard, QrCardType, SocialPlatform, WifiEncryption } from '../types.ts';
 
 export const STORAGE_KEY = 'vi_qr_wallet_v1';
 export const THEME_KEY = 'vi_qr_wallet_theme';
 
 export type ThemeMode = 'light' | 'dark';
 
-const VALID_TYPES = new Set<QrCardType>(['vietqr', 'wifi', 'vcard', 'social', 'custom']);
+const VALID_TYPES = new Set<QrCardType>(['vietqr', 'momo', 'wifi', 'vcard', 'social', 'custom']);
+const VALID_MOMO_MODES = new Set<MomoQrMode>(['momo_p2p', 'momo_vietqr', 'momo_link']);
 const VALID_WIFI_ENC = new Set<WifiEncryption>(['WPA', 'WEP', 'nopass']);
 const VALID_SOCIAL = new Set<SocialPlatform>([
   'zalo',
@@ -50,6 +51,24 @@ export function createDemoCards(): QrCard[] {
       },
     },
     {
+      id: 'demo-momo-an',
+      type: 'momo',
+      title: 'MoMo Nhận Tiền',
+      pinned: false,
+      isDemo: true,
+      createdAt: now - 500,
+      updatedAt: now - 500,
+      order: 1,
+      accentColor: '#ae2070',
+      data: {
+        mode: 'momo_p2p',
+        phone: '0901234567',
+        accountName: 'NGUYEN VAN AN',
+        amount: '',
+        note: '',
+      },
+    },
+    {
       id: 'demo-wifi-home',
       type: 'wifi',
       title: 'Wi-Fi Nhà',
@@ -57,7 +76,7 @@ export function createDemoCards(): QrCard[] {
       isDemo: true,
       createdAt: now - 1000,
       updatedAt: now - 1000,
-      order: 1,
+      order: 2,
       accentColor: '#0284c7',
       data: {
         ssid: 'Home_WiFi_5G',
@@ -74,7 +93,7 @@ export function createDemoCards(): QrCard[] {
       isDemo: true,
       createdAt: now - 2000,
       updatedAt: now - 2000,
-      order: 2,
+      order: 3,
       accentColor: '#4f46e5',
       data: {
         fullName: 'Nguyễn Văn An',
@@ -94,7 +113,7 @@ export function createDemoCards(): QrCard[] {
       isDemo: true,
       createdAt: now - 3000,
       updatedAt: now - 3000,
-      order: 3,
+      order: 4,
       accentColor: '#0068ff',
       data: {
         platform: 'zalo',
@@ -152,6 +171,25 @@ function sanitizeCard(raw: unknown, fallbackOrder: number): QrCard | null {
           amount: asString(data.amount).replace(/\D/g, ''),
           note: asString(data.note).trim(),
           serviceCode: data.serviceCode === 'QRIBFTTC' ? 'QRIBFTTC' : 'QRIBFTTA',
+        },
+      };
+    }
+    case 'momo': {
+      const modeRaw = asString(data.mode, 'momo_p2p') as MomoQrMode;
+      const mode: MomoQrMode = VALID_MOMO_MODES.has(modeRaw) ? modeRaw : 'momo_p2p';
+      const phone = asString(data.phone).trim();
+      const rawPayload = asString(data.rawPayload).trim();
+      if (mode === 'momo_link' ? !rawPayload : !phone) return null;
+      return {
+        ...base,
+        type: 'momo',
+        data: {
+          mode,
+          phone,
+          accountName: asString(data.accountName).trim(),
+          amount: asString(data.amount).replace(/\D/g, ''),
+          note: asString(data.note).trim(),
+          rawPayload: rawPayload || undefined,
         },
       };
     }

@@ -41,6 +41,9 @@ export const VIETNAMESE_BANKS: readonly BankInfo[] = [
   { bin: '422589', code: 'CIMB', shortName: 'CIMB', name: 'Ngân hàng TNHH MTV CIMB Việt Nam', color: '#780000' },
   { bin: '970458', code: 'UOB', shortName: 'UOB', name: 'Ngân hàng TNHH MTV United Overseas Bank', color: '#003a70' },
   { bin: '970439', code: 'PBVN', shortName: 'Public Bank', name: 'Ngân hàng TNHH MTV Public Việt Nam', color: '#d71921' },
+  { bin: '971025', code: 'MOMO', shortName: 'MoMo', name: 'Ví điện tử MoMo (NAPAS)', color: '#ae2070' },
+  { bin: '971101', code: 'ZALOPAY', shortName: 'ZaloPay', name: 'Ví điện tử ZaloPay (NAPAS)', color: '#008fe5' },
+  { bin: '971005', code: 'VTLMONEY', shortName: 'Viettel Money', name: 'Tổng Công ty Dịch vụ số Viettel', color: '#ee0033' },
 ];
 
 export function findBankByBin(bin: string): BankInfo | undefined {
