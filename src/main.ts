@@ -12,6 +12,7 @@ import {
   getSocialPlatformMeta,
   normalizeSocialUrl,
 } from './lib/payloads.ts';
+import { decodeQrFromImageFile } from './lib/qrDecode.ts';
 import { exportCardAsPng, renderQrSvg } from './lib/qrRender.ts';
 import {
   createDemoCards,
@@ -51,10 +52,6 @@ interface BeforeInstallPromptEvent extends Event {
 
 interface WakeLockSentinelLike {
   release(): Promise<void>;
-}
-
-interface BarcodeDetectorLike {
-  detect(source: ImageBitmapSource): Promise<Array<{ rawValue?: string }>>;
 }
 
 interface AppState {
@@ -1412,12 +1409,6 @@ function buildEditorTypeFieldsHtml(): string {
             <div class="field">
               <label class="field-label" for="ed-momo-name">Tên chủ ví (hiển thị phụ, tùy chọn)</label>
               <input id="ed-momo-name" class="input" type="text" placeholder="NGUYEN VAN AN" value="${escapeHtml(draft.momoName)}" />
-            </div>
-            <div>
-              <input id="ed-scan-file" type="file" accept="image/*" class="hidden" />
-              <button class="btn btn-secondary btn-sm" data-ed-action="scan-image" type="button">
-                ${icons.scanImage(16)}<span>Đọc từ ảnh QR MoMo</span>
-              </button>
             </div>`
           : `<div class="field-row">
               <div class="field">
@@ -1440,6 +1431,12 @@ function buildEditorTypeFieldsHtml(): string {
               </div>
             </div>`
       }
+      <div>
+        <input id="ed-scan-file" type="file" accept="image/*" class="hidden" />
+        <button class="btn btn-secondary btn-sm" data-ed-action="scan-image" type="button">
+          ${icons.scanImage(16)}<span>Đọc từ ảnh QR MoMo</span>
+        </button>
+      </div>
     `;
   }
 
@@ -1907,21 +1904,11 @@ function bindEditorDynamicFieldEvents(): void {
 }
 
 async function handleScanImageFile(file: File): Promise<void> {
-  const win = window as Window & {
-    BarcodeDetector?: new (opts?: { formats?: string[] }) => BarcodeDetectorLike;
-  };
-  if (!win.BarcodeDetector) {
-    showToast('Trình duyệt này chưa hỗ trợ đọc ảnh QR trực tiếp. Hãy dán nội dung thủ công.');
-    return;
-  }
+  showToast('Đang đọc ảnh QR…');
   try {
-    const bitmap = await createImageBitmap(file);
-    const detector = new win.BarcodeDetector({ formats: ['qr_code'] });
-    const results = await detector.detect(bitmap);
-    bitmap.close();
-    const raw = results[0]?.rawValue;
+    const raw = await decodeQrFromImageFile(file);
     if (!raw) {
-      showToast('Không tìm thấy mã QR rõ nét trong ảnh.');
+      showToast('Không tìm thấy mã QR rõ nét trong ảnh. Hãy thử cắt gọn vùng mã QR rồi chọn lại.');
       return;
     }
     if (draft.type === 'momo') {

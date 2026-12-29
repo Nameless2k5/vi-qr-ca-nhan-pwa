@@ -17,6 +17,7 @@
     "db:migrate:remote": "cf d1 migrations apply 03c18794-3e15-4c8e-93c0-054051388707 --remote --dir ./migrations"
   },
   "dependencies": {
+    "jsqr": "^1.4.0",
     "qrcode": "^1.5.4"
   },
   "devDependencies": {
