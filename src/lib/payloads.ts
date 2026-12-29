@@ -6,7 +6,13 @@ import type {
   VietQrRuntimeOverride,
   WifiData,
 } from '../types.ts';
-import { MOMO_ACCENT_COLOR, buildMomoPayload, formatMomoPhone } from './momo.ts';
+import {
+  MOMO_ACCENT_COLOR,
+  buildMomoPayload,
+  formatMomoPhone,
+  isMomoEmvPayload,
+  isMomoP2pPayload,
+} from './momo.ts';
 import { buildVietQrPayload, sanitizeAmount } from './vietqr.ts';
 
 export interface SocialPlatformMeta {
@@ -220,11 +226,16 @@ export function getCardSubtitle(card: QrCard): string {
       return `${card.data.bankShortName || card.data.bankBin} • ${formatAccountNumber(card.data.accountNumber)}`;
     case 'momo': {
       if (card.data.mode === 'momo_link') {
+        const kindLabel = isMomoEmvPayload(card.data.rawPayload)
+          ? 'QR Đa năng gốc'
+          : isMomoP2pPayload(card.data.rawPayload)
+            ? 'QR MoMo gốc'
+            : 'Link / QR gốc';
         return card.data.accountName?.trim()
           ? `MoMo • ${card.data.accountName.trim()}`
-          : 'MoMo • Link / QR gốc';
+          : `MoMo • ${kindLabel}`;
       }
-      const modeLabel = card.data.mode === 'momo_vietqr' ? 'MoMo Đa năng' : 'MoMo';
+      const modeLabel = card.data.mode === 'momo_vietqr' ? 'MoMo VietQR (Bank)' : 'MoMo';
       return `${modeLabel} • ${formatMomoPhone(card.data.phone)}`;
     }
     case 'wifi': {

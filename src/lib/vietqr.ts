@@ -98,6 +98,115 @@ export function buildVietQrPayload(params: BuildVietQrParams): string {
   return `${withoutCrc}${crc16CcittFalse(withoutCrc)}`;
 }
 
+export interface EmvTlvEntry {
+  tag: string;
+  value: string;
+}
+
+export function parseEmvTlvList(payload: string): EmvTlvEntry[] | null {
+  if (!payload || utf8ByteLength(payload) !== payload.length) return null;
+  const entries: EmvTlvEntry[] = [];
+  let idx = 0;
+  while (idx < payload.length) {
+    if (idx + 4 > payload.length) return null;
+    const tag = payload.slice(idx, idx + 2);
+    const lenStr = payload.slice(idx + 2, idx + 4);
+    if (!/^\d{2}$/.test(tag) || !/^\d{2}$/.test(lenStr)) return null;
+    const len = Number.parseInt(lenStr, 10);
+    if (idx + 4 + len > payload.length) return null;
+    entries.push({ tag, value: payload.slice(idx + 4, idx + 4 + len) });
+    idx += 4 + len;
+  }
+  return entries.length > 0 ? entries : null;
+}
+
+export function isPatchableEmvQr(payload: string): boolean {
+  const trimmed = payload.trim();
+  if (!trimmed.startsWith('000201')) return false;
+  const entries = parseEmvTlvList(trimmed);
+  if (!entries) return false;
+  const last = entries[entries.length - 1];
+  if (last.tag !== '63' || !/^[0-9A-Fa-f]{4}$/.test(last.value)) return false;
+  const hasCurrency = entries.some((e) => e.tag === '53');
+  const hasMerchant = entries.some((e) => {
+    const num = Number.parseInt(e.tag, 10);
+    return e.tag === '38' || (num >= 26 && num <= 51);
+  });
+  return hasCurrency && hasMerchant;
+}
+
+export function patchEmvQrPayload(
+  rawPayload: string,
+  override?: { amount?: string | number; note?: string }
+): string {
+  const trimmed = rawPayload.trim();
+  const cleanAmt = sanitizeAmount(override?.amount);
+  const cleanNote = override?.note ? sanitizeVietQrNote(override.note) : '';
+  if (!cleanAmt && !cleanNote) return trimmed;
+
+  const entries = parseEmvTlvList(trimmed);
+  if (!entries) return trimmed;
+  const last = entries[entries.length - 1];
+  if (last.tag !== '63' || !/^[0-9A-Fa-f]{4}$/.test(last.value)) return trimmed;
+
+  const body = entries.slice(0, -1).map((e) => ({ ...e }));
+
+  if (cleanAmt) {
+    const tag01 = body.find((e) => e.tag === '01');
+    if (tag01) {
+      tag01.value = '12';
+    } else {
+      const idx00 = body.findIndex((e) => e.tag === '00');
+      body.splice(idx00 >= 0 ? idx00 + 1 : 0, 0, { tag: '01', value: '12' });
+    }
+
+    const tag54 = body.find((e) => e.tag === '54');
+    if (tag54) {
+      tag54.value = cleanAmt;
+    } else {
+      const idx53 = body.findIndex((e) => e.tag === '53');
+      if (idx53 >= 0) {
+        body.splice(idx53 + 1, 0, { tag: '54', value: cleanAmt });
+      } else {
+        const idx58 = body.findIndex((e) => e.tag === '58');
+        if (idx58 >= 0) {
+          body.splice(idx58, 0, { tag: '54', value: cleanAmt });
+        } else {
+          body.push({ tag: '54', value: cleanAmt });
+        }
+      }
+    }
+  }
+
+  if (cleanNote) {
+    const existing62 = body.find((e) => e.tag === '62');
+    if (existing62) {
+      const subEntries = parseEmvTlvList(existing62.value);
+      if (subEntries) {
+        const otherSubsBytes = subEntries
+          .filter((s) => s.tag !== '08')
+          .reduce((sum, s) => sum + 4 + utf8ByteLength(s.value), 0);
+        const maxNoteLen = 99 - otherSubsBytes - 4;
+        if (maxNoteLen > 0) {
+          const fittedNote = cleanNote.slice(0, maxNoteLen);
+          const sub08 = subEntries.find((s) => s.tag === '08');
+          if (sub08) {
+            sub08.value = fittedNote;
+          } else {
+            subEntries.push({ tag: '08', value: fittedNote });
+          }
+          existing62.value = subEntries.map((s) => tlv(s.tag, s.value)).join('');
+        }
+      }
+    } else {
+      body.push({ tag: '62', value: tlv('08', cleanNote) });
+    }
+  }
+
+  const withoutCrc = `${body.map((e) => tlv(e.tag, e.value)).join('')}6304`;
+  return `${withoutCrc}${crc16CcittFalse(withoutCrc)}`;
+}
+
 export function parseEmvTlv(payload: string): Map<string, string> {
   const map = new Map<string, string>();
   let idx = 0;

@@ -6,6 +6,7 @@ import {
   MOMO_BIN,
   buildMomoPayload,
   normalizeMomoPhone,
+  supportsMomoRuntimeAmount,
 } from '../src/lib/momo.ts';
 import {
   buildVCardPayload,
@@ -15,7 +16,11 @@ import {
 import {
   buildVietQrPayload,
   crc16CcittFalse,
+  isPatchableEmvQr,
   parseEmvTlv,
+  parseEmvTlvList,
+  patchEmvQrPayload,
+  tlv,
 } from '../src/lib/vietqr.ts';
 
 describe('VietQR / EMVCo payload builder', () => {
@@ -245,5 +250,138 @@ describe('MoMo QR payload builder', () => {
       const decoded = jsQR(rgba, dim, dim, { inversionAttempts: 'attemptBoth' });
       assert.equal(decoded?.data, expected);
     }
+  });
+});
+
+function buildSampleMomoUniversalEmvQr(extraSubTags = ''): string {
+  const beneficiary = tlv('00', '970454') + tlv('01', '99MM0901234567');
+  const merchantInfo = tlv('00', 'A000000727') + tlv('01', beneficiary) + tlv('02', 'QRIBFTTA');
+  const additional = tlv('05', 'MOMOW2W1234567890') + extraSubTags;
+  const withoutCrc =
+    tlv('00', '01') +
+    tlv('01', '11') +
+    tlv('38', merchantInfo) +
+    tlv('53', '704') +
+    tlv('58', 'VN') +
+    tlv('62', additional) +
+    '6304';
+  return `${withoutCrc}${crc16CcittFalse(withoutCrc)}`;
+}
+
+describe('EMVCo QR patcher & imported MoMo QR runtime overrides', () => {
+  it('returns official MoMo multi-purpose QR byte-for-byte identical without override', () => {
+    const sample = buildSampleMomoUniversalEmvQr();
+    assert.equal(isPatchableEmvQr(sample), true);
+    assert.equal(patchEmvQrPayload(sample), sample);
+    assert.equal(patchEmvQrPayload(sample, { amount: '', note: '   ' }), sample);
+  });
+
+  it('patches amount and note while preserving MOMOW2W tag and valid CRC-16', () => {
+    const sample = buildSampleMomoUniversalEmvQr();
+    const patched = patchEmvQrPayload(sample, { amount: '100.000', note: 'Tiền cà phê' });
+    const entries = parseEmvTlvList(patched);
+    assert.ok(entries);
+
+    const map = parseEmvTlv(patched);
+    assert.equal(map.get('01'), '12');
+    assert.equal(map.get('54'), '100000');
+
+    const idx53 = entries.findIndex((e) => e.tag === '53');
+    const idx54 = entries.findIndex((e) => e.tag === '54');
+    assert.equal(idx54, idx53 + 1);
+
+    const sub62 = parseEmvTlv(map.get('62') ?? '');
+    assert.equal(sub62.get('05'), 'MOMOW2W1234567890');
+    assert.equal(sub62.get('08'), 'Tien ca phe');
+
+    assert.equal(map.get('63'), crc16CcittFalse(patched.slice(0, -4)));
+  });
+
+  it('safely truncates note when Tag 62 approaches 99-byte EMV limit', () => {
+    const longSub = tlv('07', 'A'.repeat(60));
+    const sample = buildSampleMomoUniversalEmvQr(longSub);
+    const patched = patchEmvQrPayload(sample, {
+      amount: '50000',
+      note: 'Noi dung chuyen khoan rat dai vuot qua 99 bytes',
+    });
+    const entries = parseEmvTlvList(patched);
+    assert.ok(entries);
+
+    const map = parseEmvTlv(patched);
+    const tag62 = map.get('62') ?? '';
+    assert.ok(tag62.length <= 99);
+    const sub62 = parseEmvTlv(tag62);
+    assert.equal(sub62.get('05'), 'MOMOW2W1234567890');
+    assert.equal(sub62.get('07'), 'A'.repeat(60));
+    assert.ok((sub62.get('08') ?? '').length > 0);
+    assert.equal(map.get('63'), crc16CcittFalse(patched.slice(0, -4)));
+  });
+
+  it('leaves malformed payloads untouched', () => {
+    const bad = '00020199INVALID';
+    assert.equal(isPatchableEmvQr(bad), false);
+    assert.equal(patchEmvQrPayload(bad, { amount: '50000', note: 'Test' }), bad);
+  });
+
+  it('supports runtime amount/note overrides on imported EMVCo and P2P MoMo QRs only', () => {
+    const sampleEmv = buildSampleMomoUniversalEmvQr();
+    const sampleP2p = '2|99|0901234567|NGUYEN VAN AN||0|0|0||transfer_myqr';
+    const sampleLink = 'https://me.momo.vn/nguyenvanan';
+
+    assert.equal(
+      supportsMomoRuntimeAmount({ mode: 'momo_p2p', phone: '0901234567', accountName: '' }),
+      true
+    );
+    assert.equal(
+      supportsMomoRuntimeAmount({ mode: 'momo_vietqr', phone: '0901234567', accountName: '' }),
+      true
+    );
+    assert.equal(
+      supportsMomoRuntimeAmount({ mode: 'momo_link', phone: '', accountName: '', rawPayload: sampleEmv }),
+      true
+    );
+    assert.equal(
+      supportsMomoRuntimeAmount({ mode: 'momo_link', phone: '', accountName: '', rawPayload: sampleP2p }),
+      true
+    );
+    assert.equal(
+      supportsMomoRuntimeAmount({ mode: 'momo_link', phone: '', accountName: '', rawPayload: sampleLink }),
+      false
+    );
+
+    // Without override -> verbatim
+    assert.equal(
+      buildMomoPayload({ mode: 'momo_link', phone: '', accountName: '', rawPayload: sampleEmv }),
+      sampleEmv
+    );
+    assert.equal(
+      buildMomoPayload({ mode: 'momo_link', phone: '', accountName: '', rawPayload: sampleP2p }),
+      sampleP2p
+    );
+
+    // With override -> patched EMVCo and P2P; link unchanged
+    const patchedEmv = buildMomoPayload(
+      { mode: 'momo_link', phone: '', accountName: '', rawPayload: sampleEmv },
+      { amount: '200000', note: 'Tra sua' }
+    );
+    const emvMap = parseEmvTlv(patchedEmv);
+    assert.equal(emvMap.get('54'), '200000');
+    assert.equal(parseEmvTlv(emvMap.get('62') ?? '').get('05'), 'MOMOW2W1234567890');
+    assert.equal(parseEmvTlv(emvMap.get('62') ?? '').get('08'), 'Tra sua');
+    assert.equal(emvMap.get('63'), crc16CcittFalse(patchedEmv.slice(0, -4)));
+
+    const patchedP2p = buildMomoPayload(
+      { mode: 'momo_link', phone: '', accountName: '', rawPayload: sampleP2p },
+      { amount: '75000', note: 'Com trua' }
+    );
+    assert.equal(patchedP2p, '2|99|0901234567|NGUYEN VAN AN||0|0|75000|Com trua|transfer_myqr');
+
+    assert.equal(
+      buildMomoPayload(
+        { mode: 'momo_link', phone: '', accountName: '', rawPayload: sampleLink },
+        { amount: '50000', note: 'Ignored' }
+      ),
+      sampleLink
+    );
   });
 });

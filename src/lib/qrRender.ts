@@ -1,5 +1,6 @@
 import QRCode from 'qrcode';
 import type { QrCard, VietQrRuntimeOverride } from '../types.ts';
+import { isMomoEmvPayload } from './momo.ts';
 import { formatVnd, getCardAccentColor, getCardSubtitle, getCardTypeLabel } from './payloads.ts';
 
 export async function renderQrSvg(payload: string): Promise<string> {
@@ -134,7 +135,13 @@ export async function exportCardAsPng(
     detailLine = parts.join(' • ');
   } else if (card.type === 'momo') {
     if (card.data.mode === 'momo_link') {
-      detailLine = 'Quét bằng app MoMo để chuyển tiền';
+      const formatted = formatVnd(override?.amount);
+      const parts = [card.data.accountName.toUpperCase(), formatted ? `Số tiền: ${formatted}` : ''].filter(Boolean);
+      detailLine =
+        parts.join(' • ') ||
+        (isMomoEmvPayload(card.data.rawPayload)
+          ? 'Quét bằng MoMo hoặc app ngân hàng'
+          : 'Quét bằng app MoMo để chuyển tiền');
     } else {
       const amount = override?.amount !== undefined ? override.amount : card.data.amount;
       const formatted = formatVnd(amount);
@@ -142,7 +149,7 @@ export async function exportCardAsPng(
       detailLine =
         parts.join(' • ') ||
         (card.data.mode === 'momo_vietqr'
-          ? 'Quét bằng MoMo hoặc app ngân hàng'
+          ? 'Quét bằng app ngân hàng / ZaloPay'
           : 'Quét bằng app MoMo để chuyển tiền');
     }
   } else if (card.type === 'wifi') {

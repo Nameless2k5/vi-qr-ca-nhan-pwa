@@ -1,5 +1,11 @@
 import type { MomoData, VietQrRuntimeOverride } from '../types.ts';
-import { buildVietQrPayload, sanitizeAmount, stripVietnameseDiacritics } from './vietqr.ts';
+import {
+  buildVietQrPayload,
+  isPatchableEmvQr,
+  patchEmvQrPayload,
+  sanitizeAmount,
+  stripVietnameseDiacritics,
+} from './vietqr.ts';
 
 export const MOMO_BIN = '971025';
 export const MOMO_ACCENT_COLOR = '#ae2070';
@@ -42,11 +48,41 @@ export function normalizeMomoLinkOrPayload(raw: string): string {
   return `https://me.momo.vn/${trimmed.replace(/^@+/, '').replace(/^\/+/, '')}`;
 }
 
+export function isMomoEmvPayload(raw?: string): boolean {
+  return isPatchableEmvQr(raw || '');
+}
+
+export function isMomoP2pPayload(raw?: string): boolean {
+  if (!raw) return false;
+  const trimmed = raw.trim();
+  return trimmed.startsWith('2|99|') && trimmed.split('|').length >= 9;
+}
+
+export function supportsMomoRuntimeAmount(data: MomoData): boolean {
+  if (data.mode !== 'momo_link') return true;
+  return isMomoEmvPayload(data.rawPayload) || isMomoP2pPayload(data.rawPayload);
+}
+
 export function buildMomoPayload(data: MomoData, override?: VietQrRuntimeOverride): string {
   const mode = data.mode || 'momo_p2p';
 
   if (mode === 'momo_link') {
-    return normalizeMomoLinkOrPayload(data.rawPayload || '');
+    const normalized = normalizeMomoLinkOrPayload(data.rawPayload || '');
+    const cleanAmt = sanitizeAmount(override?.amount);
+    const cleanNote = override?.note ? cleanPipeField(override.note, 50) : '';
+    if (!cleanAmt && !cleanNote) {
+      return normalized;
+    }
+    if (isMomoEmvPayload(normalized)) {
+      return patchEmvQrPayload(normalized, { amount: cleanAmt, note: cleanNote });
+    }
+    if (isMomoP2pPayload(normalized)) {
+      const parts = normalized.split('|');
+      if (cleanAmt) parts[7] = cleanAmt;
+      if (cleanNote) parts[8] = cleanNote;
+      return parts.join('|');
+    }
+    return normalized;
   }
 
   const phone = normalizeMomoPhone(data.phone || '');

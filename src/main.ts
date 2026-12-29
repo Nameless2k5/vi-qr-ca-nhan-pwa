@@ -32,7 +32,14 @@ import {
   type ThemeMode,
 } from './lib/storage.ts';
 import { OfflineSyncClient } from './lib/syncClient.ts';
-import { MOMO_ACCENT_COLOR, normalizeMomoLinkOrPayload, normalizeMomoPhone } from './lib/momo.ts';
+import {
+  MOMO_ACCENT_COLOR,
+  isMomoEmvPayload,
+  isMomoP2pPayload,
+  normalizeMomoLinkOrPayload,
+  normalizeMomoPhone,
+  supportsMomoRuntimeAmount,
+} from './lib/momo.ts';
 import { sanitizeAmount } from './lib/vietqr.ts';
 import type {
   MomoQrMode,
@@ -301,9 +308,11 @@ function buildCardFromDraft(existing?: QrCard): QrCard {
       const cleanPhone = normalizeMomoPhone(draft.momoPhone);
       const defaultTitle =
         draft.momoMode === 'momo_vietqr'
-          ? 'MoMo Đa năng'
+          ? 'MoMo VietQR (Bank)'
           : draft.momoMode === 'momo_link'
-            ? 'MoMo QR'
+            ? isMomoEmvPayload(draft.momoRawPayload)
+              ? 'MoMo Đa năng'
+              : 'MoMo QR'
             : 'MoMo Nhận Tiền';
       return {
         ...base,
@@ -314,8 +323,8 @@ function buildCardFromDraft(existing?: QrCard): QrCard {
           mode: draft.momoMode,
           phone: cleanPhone,
           accountName: draft.momoName.trim().toUpperCase(),
-          amount: sanitizeAmount(draft.momoAmount),
-          note: draft.momoNote.trim(),
+          amount: draft.momoMode === 'momo_link' ? '' : sanitizeAmount(draft.momoAmount),
+          note: draft.momoMode === 'momo_link' ? '' : draft.momoNote.trim(),
           rawPayload: draft.momoRawPayload.trim() || undefined,
         },
       };
@@ -519,7 +528,7 @@ function closeSettings(): void {
 }
 
 function getRuntimeOverride(card: QrCard) {
-  if (card.type !== 'vietqr' && !(card.type === 'momo' && card.data.mode !== 'momo_link')) {
+  if (card.type !== 'vietqr' && !(card.type === 'momo' && supportsMomoRuntimeAmount(card.data))) {
     return undefined;
   }
   return {
@@ -862,8 +871,19 @@ function buildScanModalHtml(): string {
       ? card.data.accountName
       : card.type === 'momo'
         ? card.data.mode === 'momo_link'
-          ? card.data.rawPayload || ''
-          : [card.data.accountName, card.data.mode === 'momo_vietqr' ? 'Quét bằng MoMo hoặc app ngân hàng' : 'Quét bằng app MoMo'].filter(Boolean).join(' • ')
+          ? isMomoEmvPayload(card.data.rawPayload)
+            ? [card.data.accountName, 'QR Đa năng gốc — Quét bằng MoMo & Ngân hàng'].filter(Boolean).join(' • ')
+            : isMomoP2pPayload(card.data.rawPayload)
+              ? [card.data.accountName, 'QR MoMo gốc — Quét bằng app MoMo'].filter(Boolean).join(' • ')
+              : card.data.rawPayload || ''
+          : [
+              card.data.accountName,
+              card.data.mode === 'momo_vietqr'
+                ? 'Quét bằng app ngân hàng / ZaloPay (BIN 971025)'
+                : 'Quét bằng app MoMo',
+            ]
+              .filter(Boolean)
+              .join(' • ')
         : card.type === 'vcard'
           ? [card.data.title, card.data.org].filter(Boolean).join(' — ')
           : card.type === 'social'
@@ -871,7 +891,7 @@ function buildScanModalHtml(): string {
             : '';
 
   const supportsRuntimeAmount =
-    card.type === 'vietqr' || (card.type === 'momo' && card.data.mode !== 'momo_link');
+    card.type === 'vietqr' || (card.type === 'momo' && supportsMomoRuntimeAmount(card.data));
 
   const canShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
 
@@ -1056,7 +1076,7 @@ function bindScanEvents(): void {
       if (labelSpan) labelSpan.textContent = state.brightMode ? 'Đang sáng' : 'Tăng sáng';
     } else if (
       action === 'quick-amount' &&
-      (card?.type === 'vietqr' || (card?.type === 'momo' && card.data.mode !== 'momo_link'))
+      (card?.type === 'vietqr' || (card?.type === 'momo' && supportsMomoRuntimeAmount(card.data)))
     ) {
       state.runtimeAmount = btn.dataset.amount || '';
       const amtInput = document.getElementById('runtime-amount-input') as HTMLInputElement | null;
@@ -1067,7 +1087,7 @@ function bindScanEvents(): void {
       void updateScanQrStage();
     } else if (
       action === 'clear-amount' &&
-      (card?.type === 'vietqr' || (card?.type === 'momo' && card.data.mode !== 'momo_link'))
+      (card?.type === 'vietqr' || (card?.type === 'momo' && supportsMomoRuntimeAmount(card.data)))
     ) {
       state.runtimeAmount = '';
       const amtInput = document.getElementById('runtime-amount-input') as HTMLInputElement | null;
@@ -1360,16 +1380,24 @@ function buildEditorTypeFieldsHtml(): string {
 
   if (draft.type === 'momo') {
     const modeOptions: Array<{ id: MomoQrMode; label: string }> = [
-      { id: 'momo_p2p', label: 'QR MoMo' },
-      { id: 'momo_vietqr', label: 'Đa năng' },
-      { id: 'momo_link', label: 'Link / Ảnh QR' },
+      { id: 'momo_p2p', label: 'App MoMo' },
+      { id: 'momo_link', label: 'Đa năng (Ảnh QR)' },
+      { id: 'momo_vietqr', label: 'VietQR (Bank)' },
     ];
-    let linkHint = 'Dán link me.momo.vn/... hoặc chuỗi QR lấy từ nút "Nhận tiền" trong app MoMo.';
+    let linkHint = 'Dán chuỗi QR (000201... / 2|99|...) hoặc link me.momo.vn/... lấy từ mục "Nhận tiền" trong app MoMo.';
     if (draft.momoMode === 'momo_link' && draft.momoRawPayload.trim()) {
-      try {
-        linkHint = `Sẽ tạo QR cho: ${normalizeMomoLinkOrPayload(draft.momoRawPayload)}`;
-      } catch {
-        // keep default hint
+      if (isMomoEmvPayload(draft.momoRawPayload)) {
+        linkHint =
+          'Đã nhận diện mã QR Đa năng chuẩn EMVCo (000201...) — quét được cả MoMo lẫn Ngân hàng & đổi nhanh số tiền!';
+      } else if (isMomoP2pPayload(draft.momoRawPayload)) {
+        linkHint =
+          'Đã nhận diện mã QR MoMo nội bộ (2|99|...) — quét bằng app MoMo & đổi nhanh số tiền.';
+      } else {
+        try {
+          linkHint = `Sẽ tạo QR cho: ${normalizeMomoLinkOrPayload(draft.momoRawPayload)}`;
+        } catch {
+          // keep default hint
+        }
       }
     }
     return `
@@ -1392,18 +1420,24 @@ function buildEditorTypeFieldsHtml(): string {
         <span class="field-hint">
           ${
             draft.momoMode === 'momo_p2p'
-              ? 'Quét trực tiếp bằng app MoMo (2|99|...), đổi nhanh số tiền ngay khi quét.'
+              ? 'Mã nội bộ MoMo (2|99|...) — quét trực tiếp bằng app MoMo, đổi nhanh số tiền khi quét.'
               : draft.momoMode === 'momo_vietqr'
-                ? 'Chuẩn VietQR BIN 971025 — quét được cả bằng MoMo lẫn app ngân hàng.'
-                : 'Dùng đúng link me.momo.vn hoặc mã QR gốc từ ảnh chụp app MoMo.'
+                ? 'Chuẩn VietQR BIN 971025 — chỉ dùng cho app Ngân hàng / ZaloPay chuyển vào MoMo (app MoMo không tự quét mã này; muốn quét cả 2 hãy dùng "Đa năng (Ảnh QR)").'
+                : 'Quét được CẢ MoMo lẫn Ngân hàng & ZaloPay! Chọn ảnh chụp QR "Nhận tiền" từ app MoMo bằng nút bên dưới (vẫn đổi nhanh được số tiền khi quét).'
           }
         </span>
       </div>
       ${
         draft.momoMode === 'momo_link'
-          ? `<div class="field">
-              <label class="field-label" for="ed-momo-raw">Link me.momo.vn hoặc nội dung QR MoMo *</label>
-              <textarea id="ed-momo-raw" class="textarea" placeholder="https://me.momo.vn/... hoặc chuỗi 2|99|..." required>${escapeHtml(draft.momoRawPayload)}</textarea>
+          ? `<div>
+              <input id="ed-scan-file" type="file" accept="image/*" class="hidden" />
+              <button class="btn btn-primary btn-sm" data-ed-action="scan-image" type="button">
+                ${icons.scanImage(16)}<span>Đọc từ ảnh QR MoMo</span>
+              </button>
+            </div>
+            <div class="field">
+              <label class="field-label" for="ed-momo-raw">Nội dung QR gốc hoặc link me.momo.vn *</label>
+              <textarea id="ed-momo-raw" class="textarea" placeholder="Chọn ảnh QR ở trên, hoặc dán chuỗi 000201..., 2|99|... hay https://me.momo.vn/..." required>${escapeHtml(draft.momoRawPayload)}</textarea>
               <span class="field-hint" id="ed-momo-link-hint">${escapeHtml(linkHint)}</span>
             </div>
             <div class="field">
@@ -1429,14 +1463,14 @@ function buildEditorTypeFieldsHtml(): string {
                 <label class="field-label" for="ed-momo-note">Lời nhắn mặc định (tùy chọn)</label>
                 <input id="ed-momo-note" class="input" type="text" maxlength="50" placeholder="VD: Chuyen tien" value="${escapeHtml(draft.momoNote)}" />
               </div>
+            </div>
+            <div>
+              <input id="ed-scan-file" type="file" accept="image/*" class="hidden" />
+              <button class="btn btn-secondary btn-sm" data-ed-action="scan-image" type="button">
+                ${icons.scanImage(16)}<span>Đọc từ ảnh QR MoMo</span>
+              </button>
             </div>`
       }
-      <div>
-        <input id="ed-scan-file" type="file" accept="image/*" class="hidden" />
-        <button class="btn btn-secondary btn-sm" data-ed-action="scan-image" type="button">
-          ${icons.scanImage(16)}<span>Đọc từ ảnh QR MoMo</span>
-        </button>
-      </div>
     `;
   }
 
@@ -1817,12 +1851,18 @@ function bindEditorDynamicFieldEvents(): void {
     draft.momoRawPayload = v;
     const hint = document.getElementById('ed-momo-link-hint');
     if (hint) {
-      try {
-        hint.textContent = v.trim()
-          ? `Sẽ tạo QR cho: ${normalizeMomoLinkOrPayload(v)}`
-          : 'Dán link me.momo.vn/... hoặc chuỗi QR lấy từ nút "Nhận tiền" trong app MoMo.';
-      } catch {
-        hint.textContent = 'Dán link me.momo.vn/... hoặc chuỗi QR lấy từ nút "Nhận tiền" trong app MoMo.';
+      if (!v.trim()) {
+        hint.textContent = 'Dán chuỗi QR (000201... / 2|99|...) hoặc link me.momo.vn/... lấy từ mục "Nhận tiền" trong app MoMo.';
+      } else if (isMomoEmvPayload(v)) {
+        hint.textContent = 'Đã nhận diện mã QR Đa năng chuẩn EMVCo (000201...) — quét được cả MoMo lẫn Ngân hàng & đổi nhanh số tiền!';
+      } else if (isMomoP2pPayload(v)) {
+        hint.textContent = 'Đã nhận diện mã QR MoMo nội bộ (2|99|...) — quét bằng app MoMo & đổi nhanh số tiền.';
+      } else {
+        try {
+          hint.textContent = `Sẽ tạo QR cho: ${normalizeMomoLinkOrPayload(v)}`;
+        } catch {
+          hint.textContent = 'Dán chuỗi QR (000201... / 2|99|...) hoặc link me.momo.vn/... lấy từ mục "Nhận tiền" trong app MoMo.';
+        }
       }
     }
   });
